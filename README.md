@@ -16,7 +16,8 @@ Ask questions about a document out loud and hear the answer. Upload a PDF (or pa
 | Embeddings     | fastembed (ONNX) `all-MiniLM-L6-v2`, 384 dims, no PyTorch        |
 | Vector search  | FAISS `IndexFlatIP` on normalised vectors (cosine similarity)    |
 | Text-to-speech | Edge-TTS, voice configurable (default `en-IN-NeerjaNeural`)      |
-| Frontend       | Vanilla HTML / CSS / JS                                          |
+| Web app        | React, TypeScript, Vite, Tailwind, shadcn/ui, Zustand            |
+| Voice visuals  | ElevenLabs UI Orb, Vengeance UI wave grid (three.js)             |
 
 ---
 
@@ -63,7 +64,7 @@ Design notes:
 ```
 backend/
 ├── app/
-│   ├── main.py                    # FastAPI app, error handlers, static frontend
+│   ├── main.py                    # FastAPI app, error handlers, serves web/dist
 │   ├── config.py                  # All settings, overridable by env vars
 │   ├── embeddings.py              # fastembed wrapper (batch + query embedding)
 │   ├── ingestion/ingest.py        # PDF/text → chunks → vectors → store
@@ -80,7 +81,10 @@ backend/
 │   ├── tts/synthesize.py          # Edge-TTS
 │   └── routes/                    # /chat, /voice, /voice/text, /ingest, ...
 └── tests/                         # Offline pytest suite
-frontend/                          # index.html, style.css, script.js
+web/                               # React app (see web/README.md)
+├── src/store/app-store.ts         # All UI state and actions
+├── src/lib/                       # API client, recorder, audio player
+└── src/components/                # app/ (screens), ui/ (shadcn, ElevenLabs, Vengeance)
 requirements.txt                   # Used by Render
 pyproject.toml                     # Same dependencies + dev extras + pytest config
 ```
@@ -108,14 +112,21 @@ GROQ_API_KEY=your_groq_api_key
 
 `.env` is gitignored. Never commit it.
 
-Run the server:
+Build the web app once (needs Node 20 or later), then run the server:
 
 ```bash
+cd web && npm install && npm run build && cd ..
 cd backend
 uvicorn app.main:app --reload
 ```
 
 Open `http://localhost:8000`. The first upload downloads the ~30 MB embedding model once.
+
+To work on the UI with hot reload, keep the backend running and start Vite in a second terminal. It serves the app on `http://localhost:5173` and forwards API calls to port 8000:
+
+```bash
+cd web && npm run dev
+```
 
 ### Run the tests
 
@@ -124,6 +135,7 @@ The suite fakes the embedding model and every external API, so it needs no keys 
 ```bash
 pip install pytest httpx
 pytest
+cd web && npm test
 ```
 
 ---
@@ -218,4 +230,4 @@ curl -X POST http://localhost:8000/ingest/text \
 
 ## Deploying to Render
 
-`render.yaml` deploys the app on the free plan. Set `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and optionally `GROQ_API_KEY` in the Render dashboard. Run a single worker: the document and conversation history live in process memory.
+`render.yaml` deploys the app on the free plan. Its build step also builds the web app, so the Render service needs Node (pinned with `NODE_VERSION`). Set `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and optionally `GROQ_API_KEY` in the Render dashboard. Run a single worker: the document and conversation history live in process memory.
