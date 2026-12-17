@@ -38,6 +38,9 @@
   --bubble-ai: #e9e9eb;
   --bubble-ai-text: var(--label);
 
+  /* Controls */
+  --segment-selected: #ffffff;
+
   /* Depth */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
@@ -97,6 +100,7 @@
     --material-edge: rgba(255, 255, 255, 0.08);
 
     --bubble-ai: #262629;
+    --segment-selected: #636366;
 
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.4);

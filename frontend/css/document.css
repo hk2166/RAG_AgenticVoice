@@ -1,0 +1,308 @@
+/* ─── Document card ───────────────────────────────────────
+   An inset grouped card, like a Settings section. */
+
+.upload-zone {
+  flex-shrink: 0;
+  background: var(--bg-elevated);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  outline: 2px dashed transparent;
+  outline-offset: -2px;
+  transition:
+    outline-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+  overflow: hidden;
+}
+.upload-zone.drag-over {
+  outline-color: var(--tint);
+  background: color-mix(in srgb, var(--tint) 6%, var(--bg-elevated));
+}
+
+/* ── Segmented control (PDF / Text) ── */
+
+.source-toggle {
+  position: relative;
+  display: flex;
+  width: fit-content;
+  margin: var(--space-3) var(--space-4) 0;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--fill);
+}
+.source-opt {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.95rem;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--label);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: opacity var(--dur-press) ease-out;
+}
+.source-opt:not(.active):active {
+  opacity: 0.5;
+}
+.source-opt.active {
+  font-weight: 600;
+}
+.source-opt svg {
+  flex-shrink: 0;
+  color: var(--label-2);
+}
+.source-knob {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: 7px;
+  background: var(--segment-selected);
+  box-shadow:
+    0 3px 8px rgba(0, 0, 0, 0.12),
+    0 3px 1px rgba(0, 0, 0, 0.04);
+  transition:
+    transform var(--dur) var(--ease-out),
+    width var(--dur) var(--ease-out);
+  pointer-events: none;
+}
+
+/* ── Idle: PDF ── */
+
+.upload-idle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.upload-idle > svg {
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0.6rem;
+  border-radius: 50%;
+  background: var(--tint-soft);
+  color: var(--tint);
+}
+.upload-idle-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.upload-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.upload-sub {
+  font-size: 0.8125rem;
+  color: var(--label-2);
+}
+
+/* Primary action: filled capsule. Feedback lands on press, not release. */
+.upload-btn {
+  flex-shrink: 0;
+  padding: 0.5rem 1.05rem;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--tint);
+  color: #fff;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  cursor: pointer;
+  transition:
+    transform var(--dur-press) ease-out,
+    filter var(--dur-press) ease-out;
+}
+.upload-btn:hover {
+  filter: brightness(1.08);
+}
+.upload-btn:active {
+  transform: scale(0.96);
+  filter: brightness(0.9);
+}
+
+/* ── Idle: pasted text ── */
+
+.upload-text-idle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.text-title-input,
+.text-content-area {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: none;
+  border-radius: 10px;
+  background: var(--fill);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  outline: none;
+  transition: box-shadow var(--dur-fast) var(--ease-out);
+}
+.text-title-input::placeholder,
+.text-content-area::placeholder {
+  color: var(--label-3);
+}
+.text-title-input:focus,
+.text-content-area:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tint) 35%, transparent);
+}
+.text-content-area {
+  min-height: 7rem;
+  resize: vertical;
+}
+.text-char-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.text-char-count {
+  font-size: 0.8125rem;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Indexing in progress ── */
+
+.upload-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  font-size: 0.9375rem;
+  color: var(--label-2);
+}
+.progress-info {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.chunk-badge {
+  margin-left: auto;
+  padding: 0.15rem 0.6rem;
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--label-2);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.spinner {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid var(--fill-strong);
+  border-top-color: var(--label-2);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── Document loaded ── */
+
+.upload-loaded {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.doc-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--green-soft);
+  color: var(--green);
+}
+.doc-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.doc-name {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.doc-meta {
+  font-size: 0.8125rem;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Secondary action: plain tinted text, like a nav bar button. */
+.doc-replace-btn {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.4rem 0.7rem;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--tint);
+  font-size: 0.9375rem;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) ease-out,
+    opacity var(--dur-press) ease-out;
+}
+.doc-replace-btn:hover {
+  background: var(--tint-soft);
+}
+.doc-replace-btn:active {
+  opacity: 0.5;
+}
+
+@media (max-width: 30rem) {
+  .upload-idle {
+    flex-wrap: wrap;
+  }
+  .upload-idle .upload-btn,
+  .text-char-row .upload-btn {
+    flex: 1 0 100%;
+  }
+  .text-char-row {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .source-knob {
+    transition-duration: 0ms;
+  }
+  .upload-btn:active {
+    transform: none;
+  }
+  .spinner {
+    animation-duration: 2.4s; /* slower, but still shows that work is happening */
+  }
+}

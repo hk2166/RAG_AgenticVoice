@@ -1,0 +1,152 @@
+/* ─── Composer ────────────────────────────────────────────
+   A floating material capsule, like the Messages input bar. */
+
+.chat-footer {
+  flex-shrink: 0;
+  padding: var(--space-2) 0 var(--space-4);
+  padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
+}
+
+.chat-form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0.3rem;
+  border-radius: var(--radius-pill);
+  background: var(--material);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 0.5px solid var(--separator);
+  box-shadow: var(--shadow-md);
+  transition: box-shadow var(--dur-fast) var(--ease-out);
+}
+.chat-form:focus-within {
+  box-shadow:
+    var(--shadow-md),
+    0 0 0 3px color-mix(in srgb, var(--tint) 28%, transparent);
+}
+
+.chat-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem 0.4rem;
+  border: none;
+  background: transparent;
+  font-size: 1.0625rem; /* 17px; 16px or more also stops iOS zooming on focus */
+  letter-spacing: -0.022em;
+  outline: none;
+}
+.chat-input::placeholder {
+  color: var(--label-3);
+}
+.chat-input:disabled {
+  cursor: not-allowed;
+}
+
+/* ── Round buttons ── */
+
+.side-mic-btn,
+.send-btn {
+  position: relative;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  transition:
+    transform var(--dur-press) ease-out,
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+.side-mic-btn > *,
+.send-btn > * {
+  grid-area: 1 / 1;
+}
+.side-mic-btn:active:not(:disabled),
+.send-btn:active:not(:disabled) {
+  transform: scale(0.9);
+}
+.side-mic-btn:disabled,
+.send-btn:disabled {
+  cursor: not-allowed;
+}
+
+.side-mic-btn {
+  background: transparent;
+  color: var(--label-2);
+}
+.side-mic-btn:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--label);
+}
+.side-mic-btn:disabled {
+  opacity: 0.35;
+}
+.side-mic-btn.recording {
+  background: var(--red);
+  color: #fff;
+}
+.side-mic-btn.recording .mic-icon {
+  opacity: 0;
+}
+
+.send-btn {
+  background: var(--tint);
+  color: #fff;
+}
+.send-btn:disabled {
+  background: var(--fill-strong);
+  color: var(--label-3);
+}
+
+/* ── Live level bars shown while recording ── */
+
+.waveform {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 1rem;
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease-out;
+}
+.waveform.active {
+  opacity: 1;
+}
+.waveform span {
+  display: block;
+  width: 3px;
+  height: 0.4rem;
+  border-radius: 2px;
+  background: currentColor;
+  animation: wave-bar 0.9s ease-in-out infinite;
+}
+.waveform span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.waveform span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes wave-bar {
+  0%,
+  100% {
+    height: 0.35rem;
+  }
+  50% {
+    height: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-mic-btn:active:not(:disabled),
+  .send-btn:active:not(:disabled) {
+    transform: none;
+  }
+  .waveform span {
+    animation: none;
+    height: 0.7rem;
+  }
+}

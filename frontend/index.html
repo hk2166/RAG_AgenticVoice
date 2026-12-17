@@ -7,9 +7,11 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
-    <link rel="stylesheet" href="css/tokens.css?v=7" />
-    <link rel="stylesheet" href="css/shell.css?v=7" />
-    <link rel="stylesheet" href="style.css?v=7" />
+    <link rel="stylesheet" href="css/tokens.css?v=8" />
+    <link rel="stylesheet" href="css/shell.css?v=8" />
+    <link rel="stylesheet" href="css/document.css?v=8" />
+    <link rel="stylesheet" href="css/composer.css?v=8" />
+    <link rel="stylesheet" href="style.css?v=8" />
   </head>
   <body>
     <div class="app-wrapper">
@@ -110,10 +112,8 @@
             <line x1="9" y1="15" x2="15" y2="15" />
           </svg>
           <div class="upload-idle-text">
-            <span class="upload-title">Drop a PDF or click to upload</span>
-            <span class="upload-sub"
-              >Your document will be indexed for voice queries</span
-            >
+            <span class="upload-title">Add a PDF</span>
+            <span class="upload-sub">Drop it here or choose a file to ask questions about it</span>
           </div>
           <button class="upload-btn" id="uploadBtn">Choose PDF</button>
         </div>
@@ -135,7 +135,7 @@
           ></textarea>
           <div class="text-char-row">
             <span class="text-char-count" id="textCharCount">0 characters</span>
-            <button class="upload-btn" id="indexTextBtn">Index Text</button>
+            <button class="upload-btn" id="indexTextBtn">Add Text</button>
           </div>
         </div>
 
@@ -250,7 +250,7 @@
               <line x1="12" y1="19" x2="12" y2="23" />
               <line x1="8" y1="23" x2="16" y2="23" />
             </svg>
-            <div class="waveform hidden" id="waveform">
+            <div class="waveform" id="waveform" aria-hidden="true">
               <span></span><span></span><span></span>
             </div>
           </button>
@@ -272,17 +272,17 @@
             aria-label="Send"
           >
             <svg
-              width="20"
-              height="20"
+              width="18"
+              height="18"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              stroke-width="2"
+              stroke-width="2.6"
               stroke-linecap="round"
               stroke-linejoin="round"
             >
-              <line x1="22" y1="2" x2="11" y2="13"></line>
-              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              <line x1="12" y1="19" x2="12" y2="5"></line>
+              <polyline points="5 12 12 5 19 12"></polyline>
             </svg>
           </button>
         </form>
@@ -292,6 +292,6 @@
     <!-- Hidden audio player -->
     <audio id="audioPlayer" style="display: none"></audio>
 
-    <script src="script.js?v=7"></script>
+    <script src="script.js?v=8"></script>
   </body>
 </html>

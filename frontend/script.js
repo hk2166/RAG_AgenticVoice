@@ -111,7 +111,7 @@ function stopSpeaking() {
 function positionKnob() {
   const active = activeTab === "pdf" ? togglePdf : toggleText;
   sourceKnob.style.width = active.offsetWidth + "px";
-  sourceKnob.style.transform = `translateX(${active.offsetLeft - 3}px)`;
+  sourceKnob.style.transform = `translateX(${active.offsetLeft}px)`;
 }
 // Run once after layout so the knob starts in the right place
 requestAnimationFrame(positionKnob);
