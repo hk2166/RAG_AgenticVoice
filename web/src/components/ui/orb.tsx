@@ -1,5 +1,6 @@
 // From ElevenLabs UI (MIT): https://github.com/elevenlabs/ui
-// Change: the noise texture is served from /textures instead of ElevenLabs' CDN.
+// Changes: the noise texture is served from /textures instead of ElevenLabs' CDN,
+// and `appearance` can pin the light or dark look instead of following the page.
 
 import { useEffect, useMemo, useRef } from "react"
 import { useTexture } from "@react-three/drei"
@@ -21,6 +22,8 @@ type OrbProps = {
   outputVolumeRef?: React.RefObject<number>
   getInputVolume?: () => number
   getOutputVolume?: () => number
+  /** "auto" follows the page's dark class; set it when the orb sits on a fixed background. */
+  appearance?: "auto" | "light" | "dark"
   className?: string
 }
 
@@ -37,6 +40,7 @@ export function Orb({
   outputVolumeRef,
   getInputVolume,
   getOutputVolume,
+  appearance = "auto",
   className,
 }: OrbProps) {
   return (
@@ -61,6 +65,7 @@ export function Orb({
           outputVolumeRef={outputVolumeRef}
           getInputVolume={getInputVolume}
           getOutputVolume={getOutputVolume}
+          appearance={appearance}
         />
       </Canvas>
     </div>
@@ -79,6 +84,7 @@ function Scene({
   outputVolumeRef,
   getInputVolume,
   getOutputVolume,
+  appearance,
 }: {
   colors: [string, string]
   colorsRef?: React.RefObject<[string, string]>
@@ -91,6 +97,7 @@ function Scene({
   outputVolumeRef?: React.RefObject<number>
   getInputVolume?: () => number
   getOutputVolume?: () => number
+  appearance: "auto" | "light" | "dark"
 }) {
   const { gl } = useThree()
   const circleRef =
@@ -148,8 +155,7 @@ function Scene({
   useEffect(() => {
     const apply = () => {
       if (!circleRef.current) return
-      const isDark = document.documentElement.classList.contains("dark")
-      circleRef.current.material.uniforms.uInverted.value = isDark ? 1 : 0
+      circleRef.current.material.uniforms.uInverted.value = isDarkLook(appearance) ? 1 : 0
     }
 
     apply()
@@ -229,14 +235,12 @@ function Scene({
     canvas.addEventListener("webglcontextlost", onContextLost, false)
     return () =>
       canvas.removeEventListener("webglcontextlost", onContextLost, false)
-  }, [gl])
+  }, [gl, appearance])
 
   const uniforms = useMemo(() => {
     perlinNoiseTexture.wrapS = THREE.RepeatWrapping
     perlinNoiseTexture.wrapT = THREE.RepeatWrapping
-    const isDark =
-      typeof document !== "undefined" &&
-      document.documentElement.classList.contains("dark")
+    const isDark = isDarkLook(appearance)
     return {
       uColor1: new THREE.Uniform(new THREE.Color(initialColorsRef.current[0])),
       uColor2: new THREE.Uniform(new THREE.Color(initialColorsRef.current[1])),
@@ -497,3 +501,8 @@ void main() {
     gl_FragColor = color;
 }
 `
+
+function isDarkLook(appearance: "auto" | "light" | "dark"): boolean {
+  if (appearance !== "auto") return appearance === "dark"
+  return typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+}

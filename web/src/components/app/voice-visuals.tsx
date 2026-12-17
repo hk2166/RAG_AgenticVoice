@@ -1,7 +1,8 @@
 // Everything here draws with WebGL (three.js), so it is loaded lazily and
 // only mounted where it is shown.
 
-import { useMemo } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { useTexture } from "@react-three/drei"
 import { X } from "lucide-react"
 
 import { MicButton } from "@/components/app/mic-button"
@@ -23,6 +24,9 @@ const ORB_STATE: Record<Phase, AgentState> = {
 
 const ORB_COLORS: [string, string] = ["#CADCFC", "#A0B9D1"]
 
+// Start fetching the orb's texture as soon as this chunk loads.
+useTexture.preload("/textures/perlin-noise.png")
+
 function headline(phase: Phase, ready: boolean): { title: string; hint: string } {
   if (!ready) return { title: "Voice is ready when you are", hint: "Add a document, then ask out loud." }
   switch (phase) {
@@ -42,13 +46,22 @@ function headline(phase: Phase, ready: boolean): { title: string; hint: string }
 function VoiceOrb({ className }: { className: string }) {
   const phase = useAppStore((s) => s.phase)
   return (
-    <Orb
-      className={className}
-      colors={ORB_COLORS}
-      agentState={ORB_STATE[phase]}
-      getInputVolume={micRecorder.volume}
-      getOutputVolume={audioPlayer.volume}
-    />
+    <div className={`relative ${className}`}>
+      {/* Shown until the WebGL orb draws over it, so the spot is never empty. */}
+      <div
+        className="absolute inset-[4%] rounded-full bg-[radial-gradient(circle_at_35%_30%,#e6eefc,#a0b9d1_55%,#6f86a8)] opacity-80"
+        aria-hidden
+      />
+      <Orb
+        className="relative size-full"
+        colors={ORB_COLORS}
+        // The voice panel is dark in both themes; the light look reads best on it.
+        appearance="light"
+        agentState={ORB_STATE[phase]}
+        getInputVolume={micRecorder.volume}
+        getOutputVolume={audioPlayer.volume}
+      />
+    </div>
   )
 }
 
@@ -59,6 +72,13 @@ export function VoiceStage() {
   const lastSpoken = useAppStore((s) => s.messages.findLast((m) => m.role === "user" && m.via === "voice"))
   const reducedMotion = useReducedMotion()
   const { title, hint } = headline(phase, ready)
+
+  // The grid is decoration: let the orb set up first, then add it.
+  const [showGrid, setShowGrid] = useState(false)
+  useEffect(() => {
+    const id = window.setTimeout(() => setShowGrid(true), 1200)
+    return () => window.clearTimeout(id)
+  }, [])
 
   // The grid's colours are fixed: this panel is dark in both themes.
   const grid = useMemo(
@@ -77,7 +97,7 @@ export function VoiceStage() {
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-neutral-950 text-neutral-50">
-      {grid}
+      {showGrid && grid}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-neutral-950/80 via-neutral-950/20 to-neutral-950/95" />
 
       <div className="pointer-events-none relative flex h-full flex-col px-6 py-5">
