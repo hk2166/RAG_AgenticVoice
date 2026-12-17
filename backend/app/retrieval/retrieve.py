@@ -1,57 +1,34 @@
-import faiss
-import pickle
-import numpy as np
+"""
+Retrieval pipeline: rewrite the question, vector search, rerank.
+"""
 
-from app.config import FAISS_INDEX_PATH, CHUNKS_PATH
-from app.embeddings import embed_text
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from app.config import settings
+from app.embeddings import embed_query
 from app.improved_query.query_rewrite import rewrite_query
+from app.llm.memory import Turn
 from app.query_ranker.rerank import rerank
+from app.retrieval.store import Hit, NoDocumentLoaded, store
 
-# Lazy-loaded globals — populated on first call to retrieve()
-_index = None
-_chunks = None
-
-
-def _load_index():
-    global _index, _chunks
-    if _index is None:
-        _index = faiss.read_index(FAISS_INDEX_PATH)
-        with open(CHUNKS_PATH, "rb") as f:
-            _chunks, _ = pickle.load(f)
+logger = logging.getLogger(__name__)
 
 
-def reset_index():
-    """Force the next retrieve() call to reload index from disk."""
-    global _index, _chunks
-    _index = None
-    _chunks = None
+def _vector_search(query: str, k: int) -> list[Hit]:
+    return store.search(embed_query(query), k)
 
 
-def retrieve(query: str, k: int = 12):
+async def retrieve(question: str, history: list[Turn]) -> list[Hit]:
+    # Fail fast, before spending an LLM call on the rewrite.
+    if not store.is_loaded:
+        raise NoDocumentLoaded("No document is loaded. Upload a PDF or paste text first.")
 
-    _load_index()
+    query = await rewrite_query(question, history)
+    logger.info("Search query: %r", query)
 
-    # rewrite vague queries
-    query = rewrite_query(query)
-
-    query_vector = np.array([embed_text(query)], dtype="float32")
-
-    faiss.normalize_L2(query_vector)
-
-    scores, indices = _index.search(query_vector, k)
-
-    results = []
-
-    for j, i in enumerate(indices[0]):
-
-        if i != -1 and i < len(_chunks):
-
-            results.append({
-                "chunk": _chunks[i],
-                "score": float(scores[0][j])
-            })
-
-    # semantic rerank
-    results = rerank(query, results)
-
-    return results
+    # Embedding + FAISS are CPU-bound; keep them off the event loop.
+    hits = await asyncio.to_thread(_vector_search, query, settings.retrieval_k)
+    return await rerank(query, hits, settings.context_chunks)

@@ -1,33 +1,28 @@
-import os
-from contextlib import asynccontextmanager
+from __future__ import annotations
 
-from fastapi import FastAPI
+import logging
+
+import anthropic
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.routes.voice import router as voice_router
+from app.config import settings
+from app.ingestion.ingest import IngestionError
+from app.llm.client import LLMError
+from app.retrieval.store import NoDocumentLoaded, store
 from app.routes.ingest import router as ingest_router
-from app.config import FAISS_INDEX_PATH, CHUNKS_PATH
+from app.routes.voice import router as voice_router
 
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # ── Startup: clear any stale index from a previous session ──
-    # Users must explicitly upload a document every time the server starts.
-    for path in (FAISS_INDEX_PATH, CHUNKS_PATH):
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-    yield
-    # ── Shutdown (nothing to clean up) ──
-
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("app")
 
 app = FastAPI(
     title="Real-Time Voice RAG Agent",
-    description="STT → RAG → TTS pipeline powered by Faster-Whisper, FAISS, Gemini, and Edge-TTS",
-    version="1.0.0",
-    lifespan=lifespan,
+    description="Speech-to-text -> retrieval over your document -> Claude -> text-to-speech",
+    version="1.1.0",
 )
 
 app.add_middleware(
@@ -38,13 +33,79 @@ app.add_middleware(
     expose_headers=["X-Transcription", "X-Response-Text"],
 )
 
+
+# ── Errors ──────────────────────────────────────────────────
+# Every error reaches the client as {"error": "<message a person can read>"}.
+
+
+def _error(status: int, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": message})
+
+
+@app.exception_handler(HTTPException)
+async def _http_error(_: Request, exc: HTTPException):
+    return _error(exc.status_code, str(exc.detail))
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(_: Request, exc: RequestValidationError):
+    first = exc.errors()[0] if exc.errors() else {}
+    field = ".".join(str(p) for p in first.get("loc", [])[1:]) or "request"
+    return _error(422, f"Invalid {field}: {first.get('msg', 'bad value')}")
+
+
+@app.exception_handler(NoDocumentLoaded)
+async def _no_document(_: Request, exc: NoDocumentLoaded):
+    return _error(409, str(exc))
+
+
+@app.exception_handler(IngestionError)
+async def _ingestion_error(_: Request, exc: IngestionError):
+    return _error(400, str(exc))
+
+
+@app.exception_handler(LLMError)
+async def _llm_error(_: Request, exc: LLMError):
+    return _error(502, str(exc))
+
+
+@app.exception_handler(anthropic.APIError)
+async def _anthropic_error(_: Request, exc: anthropic.APIError):
+    logger.error("Claude API error: %s", exc)
+    if isinstance(exc, anthropic.AuthenticationError):
+        return _error(500, "The server's Anthropic API key is missing or invalid.")
+    if isinstance(exc, anthropic.RateLimitError):
+        return _error(429, "The language model is rate limited. Please try again shortly.")
+    return _error(502, "The language model is unavailable right now. Please try again.")
+
+
+@app.exception_handler(Exception)
+async def _unexpected_error(_: Request, exc: Exception):
+    # Still a JSON body, so the UI shows a message instead of failing to parse "Internal Server Error".
+    logger.exception("Unhandled error", exc_info=exc)
+    return _error(500, "Something went wrong on the server. Check the server logs for details.")
+
+
+if not settings.anthropic_api_key:
+    logger.warning("ANTHROPIC_API_KEY is not set; questions will fail unless another Claude credential is configured")
+if not (settings.gemini_api_key or settings.groq_api_key):
+    logger.warning("Neither GEMINI_API_KEY nor GROQ_API_KEY is set; voice input will not work")
+
+
+# ── Routes ──────────────────────────────────────────────────
+
 app.include_router(voice_router, tags=["Voice"])
 app.include_router(ingest_router, tags=["Ingest"])
 
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "message": "Voice RAG Agent is running"}
+    return {"status": "ok", "document_loaded": store.is_loaded}
 
 
-app.mount("/", StaticFiles(directory="../frontend", html=True), name="frontend")
+# Mounted last so it never shadows an API route. The path is absolute, so the
+# server can be started from any working directory.
+if settings.frontend_dir.is_dir():
+    app.mount("/", StaticFiles(directory=settings.frontend_dir, html=True), name="frontend")
+else:
+    logger.warning("Frontend directory %s not found; serving the API only", settings.frontend_dir)

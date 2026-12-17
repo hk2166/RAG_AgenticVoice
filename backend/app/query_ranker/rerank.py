@@ -1,59 +1,63 @@
-import anthropic
-from typing import List, Dict
-from app.config import ANTHROPIC_API_KEY, LLM_MODEL
+"""
+LLM reranking of FAISS candidates.
 
-client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+The old reranker reordered all 12 candidates and then every one of them was
+sent to the answer model, so reranking cost a model call and changed nothing
+but the order. It now keeps only the ``top_n`` most relevant chunks, which
+shortens the answer prompt and keeps off-topic passages out of it.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+
+from app.config import settings
+from app.llm.client import complete
+from app.retrieval.store import Hit
+
+logger = logging.getLogger(__name__)
+
+_SYSTEM = """You rank text passages by how useful they are for answering a search query.
+Reply with the passage numbers only, most relevant first, separated by commas (for example: 3, 0, 7).
+Leave out passages that are irrelevant to the query."""
 
 
-def rerank(query: str, results: List[Dict]) -> List[Dict]:
-    """
-    Rerank retrieved chunks by relevance to the query using the LLM.
+def parse_ranking(text: str, n_candidates: int) -> list[int]:
+    """Extract unique, in-range indices from the model's reply, in order."""
+    seen: set[int] = set()
+    order: list[int] = []
+    for token in re.findall(r"\d+", text):
+        idx = int(token)
+        if 0 <= idx < n_candidates and idx not in seen:
+            seen.add(idx)
+            order.append(idx)
+    return order
 
-    Each item in `results` is {"chunk": str, "score": float}.
-    Returns the list sorted from most to least relevant.
-    """
-    if not results:
-        return results
 
-    # Build a single prompt that asks the LLM to rank indices by relevance
-    chunks_text = "\n\n".join(
-        f"[{i}] {r['chunk']}" for i, r in enumerate(results)
-    )
+async def rerank(query: str, hits: list[Hit], top_n: int) -> list[Hit]:
+    """Return at most ``top_n`` hits, most relevant first. Falls back to vector-score order."""
+    if len(hits) <= 1:
+        return hits[:top_n]
 
-    prompt = f"""You are a relevance ranker. Given a user query and a list of text chunks,
-return a comma-separated list of the chunk indices sorted from most to least relevant.
-Output ONLY the comma-separated indices — no explanation, no extra text.
-
-Query: {query}
-
-Chunks:
-{chunks_text}
-
-Ranked indices (most to least relevant):"""
+    passages = "\n\n".join(f"[{i}] {hit.chunk}" for i, hit in enumerate(hits))
+    prompt = f"<query>{query}</query>\n\n<passages>\n{passages}\n</passages>"
 
     try:
-        response = client.messages.create(
-            model=LLM_MODEL,
-            max_tokens=128,
-            messages=[{"role": "user", "content": prompt}]
+        reply = await complete(
+            model=settings.llm_fast_model,
+            system=_SYSTEM,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=100,
         )
-
-        ranked_indices = [
-            int(idx.strip())
-            for idx in response.content[0].text.strip().split(",")
-            if idx.strip().isdigit()
-        ]
-        # Keep only valid indices and append any missing ones at the end
-        seen = set()
-        ordered = []
-        for idx in ranked_indices:
-            if 0 <= idx < len(results) and idx not in seen:
-                ordered.append(results[idx])
-                seen.add(idx)
-        for idx in range(len(results)):
-            if idx not in seen:
-                ordered.append(results[idx])
-        return ordered
     except Exception:
-        # Fall back to original FAISS score ordering
-        return results
+        logger.warning("Rerank failed; using vector similarity order", exc_info=True)
+        return hits[:top_n]
+
+    order = parse_ranking(reply, len(hits))
+    if not order:
+        # Either nothing parsed, or the model judged every passage irrelevant.
+        # Keep the best vector match so the answer model still sees something.
+        logger.info("Reranker kept no passages; falling back to vector order")
+        return hits[: min(top_n, 2)]
+    return [hits[i] for i in order[:top_n]]

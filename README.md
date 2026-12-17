@@ -1,320 +1,221 @@
 # Real-Time Voice RAG Agent
 
-A **Real-Time Voice RAG Agent** that listens to a spoken question, retrieves relevant context from an uploaded PDF, generates a grounded answer with Claude, and responds in voice.
+Ask questions about a document out loud and hear the answer. Upload a PDF (or paste text), press the mic, and the agent transcribes your question, finds the relevant passages, answers with Claude, and speaks the answer back.
 
-Pipeline: **STT (Gemini 2.5 Flash + Groq fallback) → local embeddings + FAISS RAG → Claude LLM → Edge-TTS**
-
----
-
-## Tech Stack
-
-| Layer          | Technology                                         |
-| -------------- | -------------------------------------------------- |
-| Backend API    | FastAPI + Uvicorn                                  |
-| Speech-to-Text | Gemini 2.5 Flash + Groq Whisper fallback           |
-| LLM            | Anthropic Claude `claude-opus-4-8`                 |
-| Embeddings     | Sentence-Transformers `all-MiniLM-L6-v2` (dim 384) |
-| Vector Store   | FAISS `IndexFlatIP` with L2 normalisation          |
-| Text-to-Speech | Edge-TTS `en-IN-NeerjaNeural`                      |
-| Frontend       | Vanilla HTML / CSS / JS (dark theme)               |
+**Pipeline:** speech-to-text (Gemini, Groq Whisper fallback) → query rewrite → local embeddings + FAISS → rerank → Claude answer → Edge-TTS
 
 ---
 
-## Features
+## Tech stack
 
-| Status | Feature                                 |
-| ------ | --------------------------------------- |
-|        | Gemini 2.5 Flash STT with Groq fallback |
-|        | Claude reasoning via Anthropic API      |
-|        | Local Sentence-Transformers embeddings  |
-|        | FAISS cosine-similarity vector index    |
-|        | Edge-TTS voice output                   |
-|        | Dynamic PDF upload via `/ingest`        |
-|        | Modular architecture                    |
-|        | Low-latency pipeline                    |
-
----
-
-## Speech-to-Text
-
-The voice pipeline currently uses Gemini 2.5 Flash for transcription. If Gemini STT fails or returns no text, the code falls back to Groq Whisper (`whisper-large-v3`) when `GROQ_API_KEY` is available.
-
-This means the README should not describe Whisper-only local STT as the primary path anymore. The current design is:
-
-- Gemini 2.5 Flash for transcription
-- Groq Whisper as a fallback
-- Claude for query rewriting, reranking, and answer generation
+| Layer          | Technology                                                       |
+| -------------- | ---------------------------------------------------------------- |
+| Backend API    | FastAPI + Uvicorn (fully async)                                  |
+| Speech-to-text | Gemini 2.5 Flash, Groq `whisper-large-v3` fallback               |
+| LLM            | Anthropic Claude (answer, query rewrite, rerank)                 |
+| Embeddings     | fastembed (ONNX) `all-MiniLM-L6-v2`, 384 dims, no PyTorch        |
+| Vector search  | FAISS `IndexFlatIP` on normalised vectors (cosine similarity)    |
+| Text-to-speech | Edge-TTS, voice configurable (default `en-IN-NeerjaNeural`)      |
+| Frontend       | Vanilla HTML / CSS / JS                                          |
 
 ---
 
-## Architecture
+## How a question is answered
 
 ```mermaid
 flowchart TD
-    A([🎤 Browser Microphone]) --> B[MediaRecorder\nCaptures audio as .webm]
-    B --> C[POST /voice\nmultipart audio upload]
+    A([Browser mic]) -->|MediaRecorder, webm or mp4| B[POST /voice/text]
+    B --> C[Gemini STT<br/>Groq Whisper fallback]
+    C -->|transcript| D[POST /chat<br/>with X-Session-Id]
 
-    subgraph STT ["🗣️ Speech-to-Text  |  whisper_provider.py"]
-        C --> D[Write to temp .webm file]
-        D --> E[Gemini 2.5 Flash STT\nGroq Whisper fallback when needed]
-        E --> F[Raw Transcript Text]
+    subgraph RAG [app/llm/generate.py]
+        D --> E[Query rewrite<br/>uses this session's recent turns<br/>to resolve 'the second one']
+        E --> F[Embed query locally]
+        F --> G[FAISS top 12 candidates]
+        G --> H[Claude rerank<br/>keep best 5]
+        H --> I[Claude answer<br/>history as real chat turns<br/>passages in document tags]
     end
 
-    subgraph QR [" Query Rewriting  |  improved_query/query_rewrite.py"]
-        F --> G[Claude via Anthropic SDK\nExpand vague voice queries\ninto precise document search queries]
-        G --> H[Cleaned Search Query]
+    I --> J[Edge-TTS to MP3]
+    J --> K([Browser plays answer])
+
+    subgraph INGEST [app/ingestion/ingest.py]
+        V([PDF upload or pasted text]) --> W[Extract text<br/>keep paragraph breaks]
+        W --> X[Split into ~800-char chunks<br/>120-char overlap]
+        X --> Y[Batch-embed all chunks]
+        Y --> Z[(In-memory FAISS index)]
     end
 
-    subgraph RAG ["🔍 Retrieval  |  retrieval/retrieve.py"]
-        H --> I[Sentence-Transformers\nall-MiniLM-L6-v2\ndim = 384]
-        I --> J[L2-Normalise query vector]
-        J --> K[FAISS IndexFlatIP\nCosine similarity search\nTop-12 chunks]
-        K --> L[12 Candidate Chunks\n+ similarity scores]
-    end
+    Z -.-> G
+```
 
-    subgraph RR [" Reranking  |  query_ranker/rerank.py"]
-        L --> M[Claude via Anthropic SDK\nRe-order 12 chunks\nby true relevance to query]
-        M --> N[Top Reranked Chunks]
-    end
+Design notes:
 
-    subgraph LLM [" Answer Generation  |  llm/generate.py"]
-        N --> O[Build RAG Prompt\nsystem persona + context + question]
-        O --> P[Anthropic Claude\nGrounded answer generation]
-        P --> Q[Answer Text\nconcise · conversational]
-    end
+- **Conversation memory is per browser tab.** The page sends a random `X-Session-Id`. Each session keeps its last 3 question/answer pairs, so visitors never see each other's history.
+- **The document is shared and in memory.** It is cleared on restart, and uploading a new one replaces it for everyone and resets all conversation history.
+- **Reranking trims context.** FAISS returns 12 candidates; Claude keeps the 5 most relevant, so the answer prompt stays short and on topic.
+- **Every failure has a readable message.** API errors come back as `{"error": "..."}` and the UI shows them as toasts.
 
-    subgraph TTS [" Text-to-Speech  |  tts/edge_tts_provider.py"]
-        Q --> R[Edge-TTS\nen-IN-NeerjaNeural\nMicrosoft Neural Voice]
-        R --> S[MP3 Audio Bytes]
-    end
+---
 
-    subgraph RESP [" HTTP Response"]
-        S --> T[Response body: audio/mpeg\nX-Transcription header\nX-Response-Text header]
-    end
+## Project structure
 
-    T --> U([🌐 Browser\nPlays MP3 · Shows chat bubbles])
-
-    subgraph INGEST [" PDF Ingestion  |  ingestion/ingest.py  — runs once per document"]
-        V([📁 PDF Upload / File]) --> W[pypdf — extract text\nnormalise whitespace]
-        W --> X[LangChain RecursiveCharacterTextSplitter\nchunk_size=350 · overlap=60]
-        X --> Y[Sentence-Transformers\nembed each chunk locally]
-        Y --> Z[L2-Normalise · build FAISS IndexFlatIP]
-        Z --> AA[(faiss.index + chunks.pkl\npersisted to disk)]
-    end
-
-    AA -.->|loaded on first query| K
+```
+backend/
+├── app/
+│   ├── main.py                    # FastAPI app, error handlers, static frontend
+│   ├── config.py                  # All settings, overridable by env vars
+│   ├── embeddings.py              # fastembed wrapper (batch + query embedding)
+│   ├── ingestion/ingest.py        # PDF/text → chunks → vectors → store
+│   ├── retrieval/
+│   │   ├── store.py               # In-memory FAISS document store
+│   │   └── retrieve.py            # rewrite → vector search → rerank
+│   ├── improved_query/query_rewrite.py
+│   ├── query_ranker/rerank.py
+│   ├── llm/
+│   │   ├── client.py              # Shared async Anthropic client
+│   │   ├── memory.py              # Per-session conversation history
+│   │   └── generate.py            # Answer generation
+│   ├── stt/transcribe.py          # Gemini STT, Groq fallback
+│   ├── tts/synthesize.py          # Edge-TTS
+│   └── routes/                    # /chat, /voice, /voice/text, /ingest, ...
+└── tests/                         # Offline pytest suite
+frontend/                          # index.html, style.css, script.js
+requirements.txt                   # Used by Render
+pyproject.toml                     # Same dependencies + dev extras + pytest config
 ```
 
 ---
 
-## Project Structure
+## Setup
 
-```
-GPU/
-├── backend/
-│   ├── app/
-│   │   ├── main.py            # FastAPI app, CORS, router registration
-│   │   ├── config.py          # API keys, model names, index paths
-│   │   ├── ingestion/
-│   │   │   └── ingest.py      # PDF → chunks → FAISS index pipeline
-│   │   ├── improved_query/
-│   │   │   └── query_rewrite.py  # Claude-powered query rewriter
-│   │   ├── query_ranker/
-│   │   │   └── rerank.py      # Claude-powered semantic reranker
-│   │   ├── retrieval/
-│   │   │   └── retrieve.py    # Query expansion + cosine similarity search
-│   │   ├── llm/
-│   │   │   └── generate.py    # Grounded Claude prompt + generation
-│   │   ├── stt/
-│   │   │   └── whisper_provider.py   # Gemini STT with Groq fallback
-│   │   ├── tts/
-│   │   │   └── edge_tts_provider.py  # Edge-TTS synthesis
-│   │   └── routes/
-│   │       ├── voice.py       # POST /voice, POST /voice/text
-│   │       └── ingest.py      # POST /ingest, GET /api/document
-│   ├── data/                  # gitignored — place PDFs here
-│   └── .env                   # gitignored — create locally
-├── frontend/
-│   ├── index.html
-│   ├── style.css
-│   └── script.js
-├── venv/                      # gitignored — create locally
-└── README.md
-```
-
----
-
-## Setup Instructions
-
-### 1. Clone the Repository
-
-```bash
-git clone <repository-url>
-cd GPU
-```
-
-### 2. Create Virtual Environment
+Python 3.10 or newer (Render uses 3.11).
 
 ```bash
 python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-```
-
-> **Note:** The `venv/` folder is gitignored and must be created locally — never commit it.
-
-### 3. Install Dependencies
-
-```bash
-cd backend
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 4. Configure Environment Variables
-
-Create a `.env` file in the `backend/` directory:
+Create `backend/.env`:
 
 ```env
-ANTHROPIC_API_KEY=your_anthropic_api_key_here
-GEMINI_API_KEY=your_gemini_api_key_here
-# Optional: used only for Groq Whisper fallback in STT
-GROQ_API_KEY=your_groq_api_key_here
+ANTHROPIC_API_KEY=your_anthropic_api_key
+GEMINI_API_KEY=your_gemini_api_key
+# Optional: only used if Gemini transcription fails
+GROQ_API_KEY=your_groq_api_key
 ```
 
-> **Warning:** `.env` is gitignored and must **never** be committed. Keep your API keys private.
+`.env` is gitignored. Never commit it.
 
-### 5. Ingest Your PDF
-
-Place your PDF in `backend/data/` and run the ingestion script once:
-
-```bash
-cd backend
-python -m app.ingestion.ingest
-```
-
-This builds `faiss.index` and `chunks.pkl` inside `backend/app/`.
-
-Alternatively, upload a PDF directly through the web UI after starting the server.
-
-### 6. Run the Server
+Run the server:
 
 ```bash
 cd backend
 uvicorn app.main:app --reload
 ```
 
-Open `http://localhost:8000` in your browser.
+Open `http://localhost:8000`. The first upload downloads the ~30 MB embedding model once.
 
----
+### Run the tests
 
-## API Reference
-
-### POST `/voice`
-
-Upload audio and receive a spoken answer (full end-to-end pipeline).
-
-**Form field:** `audio` — audio recording (.webm / .wav)
-
-**Response headers:**
-
-| Header            | Description             |
-| ----------------- | ----------------------- |
-| `X-Transcription` | Transcript of the query |
-| `X-Response-Text` | LLM answer text         |
-
-**Response body:** `audio/mpeg` — synthesised speech
+The suite fakes the embedding model and every external API, so it needs no keys or network.
 
 ```bash
-curl -X POST http://localhost:8000/voice \
-     -F "audio=@query.webm" \
-     --output response.mp3
+pip install pytest httpx
+pytest
 ```
 
 ---
+
+## Configuration
+
+Every setting can be overridden with an environment variable or a line in `backend/.env`.
+
+| Variable            | Default              | What it does                                                |
+| ------------------- | -------------------- | ----------------------------------------------------------- |
+| `ANTHROPIC_API_KEY` | none, required       | Claude access                                               |
+| `GEMINI_API_KEY`    | none, required       | Speech-to-text                                              |
+| `GROQ_API_KEY`      | none, optional       | Speech-to-text fallback                                     |
+| `LLM_MODEL`         | `claude-opus-4-8`    | Model that writes the spoken answer                         |
+| `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for query rewrite and rerank, both on the hot path    |
+| `STT_MODEL`         | `gemini-2.5-flash`   | Gemini transcription model                                  |
+| `TTS_VOICE`         | `en-IN-NeerjaNeural` | Any Edge-TTS voice name                                     |
+| `CHUNK_SIZE`        | `800`                | Characters per chunk                                        |
+| `CHUNK_OVERLAP`     | `120`                | Characters shared between neighbouring chunks               |
+| `RETRIEVAL_K`       | `12`                 | Candidates pulled from FAISS                                |
+| `CONTEXT_CHUNKS`    | `5`                  | Chunks kept after reranking                                 |
+| `HISTORY_TURNS`     | `3`                  | Question/answer pairs remembered per session                |
+| `MAX_UPLOAD_MB`     | `20`                 | PDF size limit                                              |
+| `MAX_AUDIO_MB`      | `10`                 | Recording size limit                                        |
+
+Setting `LLM_FAST_MODEL` to a smaller, faster Claude model is the easiest way to cut response time, since rewrite and rerank run before every answer.
+
+---
+
+## API reference
+
+All errors return JSON: `{"error": "human-readable message"}`.
+
+Send an `X-Session-Id` header (8 to 64 letters, digits, `-` or `_`) to keep a separate conversation. Requests without one share a default session.
+
+### POST `/chat`
+
+```bash
+curl -X POST http://localhost:8000/chat \
+     -H "Content-Type: application/json" \
+     -H "X-Session-Id: my-session-123" \
+     -d '{"message": "What is the traffic project?", "tts": false}'
+```
+
+Returns `{"question": "...", "answer": "..."}`, plus `audio_base64` (MP3) when `tts` is true. Returns 409 if no document is loaded.
 
 ### POST `/voice/text`
 
-Debug endpoint — same as `/voice` but returns JSON instead of audio.
-
-**Form field:** `audio` — audio recording (.webm / .wav)
+Transcribe a recording. Form field `audio`: webm, mp4/m4a, ogg, mp3 or wav.
 
 ```bash
-curl -X POST http://localhost:8000/voice/text \
-     -F "audio=@query.webm"
+curl -X POST http://localhost:8000/voice/text -F "audio=@question.webm"
 ```
 
-**Response:** `{ "question": "...", "answer": "..." }`
+Returns `{"question": "..."}`. Returns 422 if no speech was heard.
 
----
+### POST `/voice`
+
+Full pipeline in one call: recording in, MP3 answer out.
+
+```bash
+curl -X POST http://localhost:8000/voice -F "audio=@question.webm" --output answer.mp3
+```
+
+The transcript and answer text come back URL-encoded in the `X-Transcription` and `X-Response-Text` headers.
 
 ### POST `/ingest`
 
-Upload a PDF to rebuild the FAISS index at runtime (no server restart needed).
-
 ```bash
-curl -X POST http://localhost:8000/ingest \
-     -F "file=@resume.pdf"
+curl -X POST http://localhost:8000/ingest -F "file=@resume.pdf"
 ```
-
-**Response:**
 
 ```json
-{
-  "status": "success",
-  "filename": "resume.pdf",
-  "pages": 2,
-  "chunks": 47,
-  "dim": 384
-}
+{ "status": "success", "filename": "resume.pdf", "pages": 2, "characters": 5120, "chunks": 8, "dim": 384 }
 ```
 
----
+Scanned PDFs with no text layer are rejected with an explanation; paste the text instead.
 
-### GET `/api/document`
-
-Check whether a FAISS index is currently loaded on disk.
+### POST `/ingest/text`
 
 ```bash
-curl http://localhost:8000/api/document
+curl -X POST http://localhost:8000/ingest/text \
+     -H "Content-Type: application/json" \
+     -d '{"text": "At least fifty characters of text...", "title": "Notes"}'
 ```
 
----
+### GET `/api/document` and GET `/api/health`
 
-## Frontend
-
-Served automatically by FastAPI from the `frontend/` directory at `http://localhost:8000`.
-
-| Panel       | Description                                                                    |
-| ----------- | ------------------------------------------------------------------------------ |
-| Upload zone | Drag-and-drop or click to upload a PDF; shows real chunk count after ingestion |
-| Chat area   | Conversation bubbles — your question on the right, agent answer on the left    |
-| Mic footer  | Press the microphone button to record; release to send                         |
+`/api/document` returns `{"loaded": true, "filename": "...", ...}` for the current document. `/api/health` returns `{"status": "ok", "document_loaded": true}`.
 
 ---
 
-## Environment Variables
+## Deploying to Render
 
-| Variable            | Required | Description                                |
-| ------------------- | -------- | ------------------------------------------ |
-| `ANTHROPIC_API_KEY` | Yes      | Anthropic API key used for Claude          |
-| `GEMINI_API_KEY`    | Yes      | Google AI Studio API key used for STT      |
-| `GROQ_API_KEY`      | Optional | Used only if Gemini STT falls back to Groq |
-
-Create `backend/.env`:
-
-```env
-ANTHROPIC_API_KEY=your_anthropic_api_key_here
-GEMINI_API_KEY=your_gemini_api_key_here
-```
-
-> `.env` is gitignored and must never be committed.
-
----
-
-## Notes
-
-- The FAISS index is stored at `backend/app/faiss.index` and `backend/app/chunks.pkl`.
-- Uploading a new PDF via `/ingest` or the UI replaces the existing index immediately.
-- Claude is used for query rewriting, reranking, and answer generation.
-- Embeddings are generated locally with Sentence-Transformers, so no embedding API key is required.
-- Gemini is used for STT, with Groq Whisper as a fallback when needed.
-- Edge-TTS requires an outbound internet connection for synthesis.
+`render.yaml` deploys the app on the free plan. Set `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and optionally `GROQ_API_KEY` in the Render dashboard. Run a single worker: the document and conversation history live in process memory.

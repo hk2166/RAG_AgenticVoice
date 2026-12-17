@@ -1,51 +1,70 @@
-from fastapi import APIRouter, UploadFile, File
-from fastapi.responses import Response
-from pydantic import BaseModel
-from urllib.parse import quote
-import base64
+from __future__ import annotations
 
-from app.stt.whisper_provider import transcribe_audio
+import base64
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from app.config import settings
 from app.llm.generate import generate_answer
-from app.tts.edge_tts_provider import text_to_speech
+from app.routes.deps import read_upload, session_id
+from app.stt.transcribe import transcribe_audio
+from app.tts.synthesize import text_to_speech
 
 router = APIRouter()
 
+
 class ChatRequest(BaseModel):
-    message: str
+    message: str = Field(..., min_length=1, max_length=4000)
     tts: bool = False
 
-def _safe_header(value: str) -> str:
-    """Encode string for HTTP header-safe ASCII."""
-    return quote(value.strip().replace("\n", " ").replace("\r", " "), safe=" .,!?-_()'\"")
+
+def _header_safe(value: str) -> str:
+    """Percent-encode text so it can travel in an HTTP header (headers are Latin-1 only)."""
+    return quote(" ".join(value.split()), safe=" .,!?-_()'\"")
+
+
+async def _transcribe_upload(audio: UploadFile) -> str:
+    data = await read_upload(audio, settings.max_audio_mb, "audio")
+    question = await transcribe_audio(data, audio.content_type)
+    if not question:
+        raise HTTPException(status_code=422, detail="Couldn't make out any speech. Please try again.")
+    return question
+
 
 @router.post("/chat")
-async def chat_query(req: ChatRequest):
-    """Text-first RAG pipeline chat endpoint."""
-    answer = await generate_answer(req.message)
-    res = {"question": req.message, "answer": answer}
+async def chat_query(req: ChatRequest, sid: str = Depends(session_id)):
+    """Text question in, text answer out (plus base64 MP3 when ``tts`` is true)."""
+    message = req.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Message is empty.")
+
+    answer = await generate_answer(message, sid)
+    result = {"question": message, "answer": answer}
     if req.tts:
-        audio_response = await text_to_speech(answer)
-        res["audio_base64"] = base64.b64encode(audio_response).decode("utf-8")
-    return res
+        result["audio_base64"] = base64.b64encode(await text_to_speech(answer)).decode("ascii")
+    return result
+
 
 @router.post("/voice")
-async def voice_query(audio: UploadFile = File(...)):
-    """Full voice RAG pipeline: STT -> RAG -> TTS -> MP3 Response"""
-    question = transcribe_audio(await audio.read())
-    answer = await generate_answer(question)
-    audio_response = await text_to_speech(answer)
-
+async def voice_query(audio: UploadFile = File(...), sid: str = Depends(session_id)):
+    """Full voice pipeline: audio in, MP3 answer out. Text travels in response headers."""
+    question = await _transcribe_upload(audio)
+    answer = await generate_answer(question, sid)
+    speech = await text_to_speech(answer)
     return Response(
-        content=audio_response,
+        content=speech,
         media_type="audio/mpeg",
         headers={
-            "X-Transcription": _safe_header(question),
-            "X-Response-Text": _safe_header(answer),
+            "X-Transcription": _header_safe(question),
+            "X-Response-Text": _header_safe(answer),
         },
     )
 
-@router.post("/voice/text")
-async def voice_query_text(audio: UploadFile = File(...)):
-    """Transcribes audio and returns the text (for chat flow injection)."""
-    return {"question": transcribe_audio(await audio.read())}
 
+@router.post("/voice/text")
+async def voice_to_text(audio: UploadFile = File(...)):
+    """Transcribe audio and return the text. The web UI sends it on to /chat."""
+    return {"question": await _transcribe_upload(audio)}

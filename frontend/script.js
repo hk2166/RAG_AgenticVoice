@@ -46,7 +46,66 @@ const sourceKnob = document.getElementById("sourceKnob");
 let mediaRecorder;
 let audioChunks = [];
 let docLoaded = false;
+let busy = false; // true while recording, transcribing, thinking or speaking
 let activeTab = "pdf";
+
+// ── API helpers ───────────────────────────────────────────
+// Each browser tab gets its own id so the server keeps a separate
+// conversation history per visitor.
+const SESSION_ID = (() => {
+  const key = "voiceRagSessionId";
+  let id = sessionStorage.getItem(key);
+  if (!id) {
+    id = crypto.randomUUID
+      ? crypto.randomUUID()
+      : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join("");
+    sessionStorage.setItem(key, id);
+  }
+  return id;
+})();
+
+// POST to the API and return parsed JSON, throwing an Error with the
+// server's own message when the request fails.
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    method: "POST",
+    ...options,
+    headers: { "X-Session-Id": SESSION_ID, ...(options.headers || {}) },
+  });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    // non-JSON body (proxy error page, timeout, ...)
+  }
+  if (!res.ok) {
+    throw new Error(
+      data?.error || data?.detail || `Request failed (${res.status})`,
+    );
+  }
+  return data;
+}
+
+// Pick a recording format this browser supports. Safari only does mp4.
+function pickAudioMimeType() {
+  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+  return candidates.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
+}
+
+function extensionFor(mimeType) {
+  if (mimeType.includes("mp4")) return "m4a";
+  if (mimeType.includes("ogg")) return "ogg";
+  return "webm";
+}
+
+function stopSpeaking() {
+  if (!audioPlayer.paused) {
+    audioPlayer.pause();
+    audioPlayer.currentTime = 0;
+  }
+}
 
 // ── Pill toggle helpers ───────────────────────────────────
 function positionKnob() {
@@ -126,13 +185,7 @@ async function handleFileUpload(file) {
   formData.append("file", file);
 
   try {
-    const res = await fetch("/ingest", { method: "POST", body: formData });
-    const data = await res.json();
-
-    if (!res.ok) {
-      throw new Error(data.error || "Ingestion failed");
-    }
-
+    const data = await api("/ingest", { body: formData });
     chunkBadge.textContent = `${data.chunks} chunks`;
     setUploadState("loaded", data);
     showToast("✓ Document indexed successfully!", "success");
@@ -198,13 +251,10 @@ async function handleTextIngest() {
         : "Processing… (~90s)";
 
   try {
-    const res = await fetch("/ingest/text", {
-      method: "POST",
+    const data = await api("/ingest/text", {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: content, title }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Ingestion failed");
     chunkBadge.textContent = `${data.chunks} chunks`;
     setUploadState("loaded", data);
     showToast("✓ Text indexed successfully!", "success");
@@ -246,11 +296,12 @@ function setStatus(state, text) {
   }
 
   if (state !== "idle") {
-    const isBusy =
+    busy =
       state === "processing" || state === "speaking" || state === "recording";
-    recordBtn.disabled = state === "processing" || state === "speaking";
-    chatInput.disabled = isBusy;
-    sendBtn.disabled = isBusy || !chatInput.value.trim();
+    recordBtn.disabled =
+      !docLoaded || state === "processing" || state === "speaking";
+    chatInput.disabled = !docLoaded || busy;
+    sendBtn.disabled = !docLoaded || busy || !chatInput.value.trim();
   }
 }
 
@@ -334,7 +385,7 @@ function addThinkingBubble() {
 // ── Recording ─────────────────────────────────────────────
 recordBtn.onclick = async () => {
   if (!docLoaded) {
-    showToast("Upload a PDF first.");
+    showToast("Upload a PDF or paste text first.");
     return;
   }
   if (!mediaRecorder || mediaRecorder.state === "inactive") {
@@ -356,10 +407,14 @@ async function startRecording() {
       },
     });
 
-    mediaRecorder = new MediaRecorder(stream);
+    stopSpeaking();
+    const mimeType = pickAudioMimeType();
+    mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
     audioChunks = [];
 
-    mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
+    mediaRecorder.ondataavailable = (e) => {
+      if (e.data.size > 0) audioChunks.push(e.data);
+    };
     mediaRecorder.onstop = sendAudioToBackend;
     mediaRecorder.start();
 
@@ -377,25 +432,21 @@ function stopRecording() {
 }
 
 chatInput.addEventListener("input", () => {
-  if (
-    docLoaded &&
-    statusText.textContent !== "Recording…" &&
-    statusText.textContent !== "Transcribing…" &&
-    statusText.textContent !== "Speaking…"
-  ) {
+  if (docLoaded && !busy) {
     sendBtn.disabled = !chatInput.value.trim();
   }
 });
 
 chatForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!docLoaded) return;
+  if (!docLoaded || busy) return;
 
   const msg = chatInput.value.trim();
   if (!msg) return;
 
   chatInput.value = "";
   sendBtn.disabled = true;
+  stopSpeaking();
 
   addBubble("user", msg);
   const thinkingEl = addThinkingBubble();
@@ -403,30 +454,35 @@ chatForm.addEventListener("submit", async (e) => {
 
   try {
     const isTtsEnabled = ttsToggle.checked;
-    const res = await fetch("/chat", {
-      method: "POST",
+    const data = await api("/chat", {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: msg, tts: isTtsEnabled }),
     });
-    const data = await res.json();
-
-    if (!res.ok) throw new Error(data.error || "Failed to get answer");
 
     thinkingEl.remove();
     addBubble("ai", data.answer);
 
     if (isTtsEnabled && data.audio_base64) {
       setStatus("speaking", "Speaking…");
-      const audioBlob = await (
-        await fetch(`data:audio/mp3;base64,${data.audio_base64}`)
-      ).blob();
-      const audioURL = URL.createObjectURL(audioBlob);
-      audioPlayer.src = audioURL;
-      audioPlayer.play();
-      audioPlayer.onended = () => {
+      const bytes = Uint8Array.from(atob(data.audio_base64), (c) =>
+        c.charCodeAt(0),
+      );
+      const audioURL = URL.createObjectURL(
+        new Blob([bytes], { type: "audio/mpeg" }),
+      );
+      const finish = () => {
         setStatus("ready", "Ready");
         URL.revokeObjectURL(audioURL);
       };
+      audioPlayer.src = audioURL;
+      audioPlayer.onended = finish;
+      try {
+        await audioPlayer.play();
+      } catch (playErr) {
+        // Autoplay blocked: the text answer is already on screen.
+        console.warn(playErr);
+        finish();
+      }
     } else {
       setStatus("ready", "Ready");
     }
@@ -439,23 +495,23 @@ chatForm.addEventListener("submit", async (e) => {
 
 // ── Send to backend ────────────────────────────────────────
 async function sendAudioToBackend() {
+  const mimeType = mediaRecorder.mimeType || "audio/webm";
+  const blob = new Blob(audioChunks, { type: mimeType });
   const formData = new FormData();
-  const blob = new Blob(audioChunks, { type: "audio/webm" });
-  formData.append("audio", blob);
+  formData.append("audio", blob, `question.${extensionFor(mimeType)}`);
 
   setStatus("processing", "Transcribing…");
 
   try {
-    const res = await fetch("/voice/text", { method: "POST", body: formData });
-    if (!res.ok) throw new Error("Transcribe failed: " + res.status);
-    const data = await res.json();
+    const data = await api("/voice/text", { body: formData });
 
     // Pipe the transcribed text into the chat flow manually for visual feedback
     chatInput.value = data.question;
     sendBtn.disabled = false;
 
     // Auto-submit the transcribed text
-    chatForm.dispatchEvent(new Event("submit"));
+    busy = false;
+    chatForm.requestSubmit();
   } catch (err) {
     showToast("Error: " + err.message);
     setStatus("ready", "Ready");

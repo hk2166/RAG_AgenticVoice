@@ -1,20 +1,30 @@
 [project]
 name = "rag-agentic-voice"
-version = "1.0.0"
+version = "1.1.0"
 requires-python = ">=3.10"
+# Keep in sync with requirements.txt (Render installs from that file).
 dependencies = [
-    "fastapi>=0.100.0",
+    "fastapi>=0.110.0",
     "uvicorn>=0.20.0",
     "python-multipart",
-    "edge-tts",
+    "anthropic>=0.40.0",
+    "google-genai>=1.0.0",
     "requests",
-    "google-genai>=0.1.0",
+    "edge-tts>=6.1.0",
+    "fastembed>=0.3.0",
     "faiss-cpu",
     "numpy",
-    "pypdf",
+    "pypdf>=4.0.0",
     "langchain-text-splitters",
     "python-dotenv",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "httpx"]
+
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+testpaths = ["backend/tests"]
 
 [tool.vercel]
 entrypoint = "backend.app.main:app"
