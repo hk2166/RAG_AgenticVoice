@@ -1,10 +1,15 @@
 import { useEffect } from "react"
 
+import { ChatView } from "@/components/app/chat-view"
+import { SourcePanel } from "@/components/app/source-panel"
+import { TopBar } from "@/components/app/top-bar"
 import { useAppStore } from "@/store/app-store"
 
-// Placeholder shell: the full-screen layout lands in the next change.
+/**
+ * Full-screen layout. Source and settings on the left (a sheet on small
+ * screens), the conversation filling the rest.
+ */
 export default function App() {
-  const document = useAppStore((s) => s.document)
   const loadDocumentStatus = useAppStore((s) => s.loadDocumentStatus)
 
   useEffect(() => {
@@ -12,8 +17,14 @@ export default function App() {
   }, [loadDocumentStatus])
 
   return (
-    <main className="grid min-h-dvh place-items-center p-6 text-sm text-muted-foreground">
-      Document: {document.status}
-    </main>
+    <div className="flex h-dvh overflow-hidden bg-background">
+      <aside className="hidden w-[22rem] shrink-0 border-r bg-sidebar lg:block" aria-label="Source and settings">
+        <SourcePanel />
+      </aside>
+      <main className="relative flex min-w-0 flex-1 flex-col">
+        <TopBar />
+        <ChatView />
+      </main>
+    </div>
   )
 }
