@@ -1,30 +1,28 @@
+# Keep in sync with pyproject.toml. Render installs from this file.
+
 # Web framework
-fastapi>=0.100.0
+fastapi>=0.110.0
 uvicorn>=0.20.0
 python-multipart
 
-# Text-to-Speech
-edge-tts
-
-# Speech-to-Text
-requests
-google-genai>=0.1.0
-
-# Anthropic Claude SDK
+# LLM (answering, query rewriting, reranking)
 anthropic>=0.40.0
 
-# Embeddings (local, no API key required — uses ONNX Runtime, not PyTorch)
-fastembed
+# Speech-to-text (Gemini primary; Groq fallback goes over plain HTTP)
+google-genai>=1.0.0
+requests
 
-# Vector store
+# Text-to-speech
+edge-tts>=6.1.0
+
+# Embeddings (local, ONNX Runtime, no PyTorch) and vector search
+fastembed>=0.3.0
 faiss-cpu
 numpy
 
-# PDF parsing
-pypdf
-
-# Text splitting
+# Document parsing and chunking
+pypdf>=4.0.0
 langchain-text-splitters
 
-# Config / environment
+# Config
 python-dotenv

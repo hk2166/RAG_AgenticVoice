@@ -1,77 +1,57 @@
+from __future__ import annotations
+
 import asyncio
-import os
-from functools import wraps
 
-from fastapi import APIRouter, UploadFile, File
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 
+from app.config import settings
 from app.ingestion.ingest import ingest_pdf_bytes, ingest_text
-from app.config import FAISS_INDEX_PATH, CHUNKS_PATH
+from app.llm.generate import conversations
+from app.retrieval.store import store
+from app.routes.deps import read_upload
 
 router = APIRouter()
 
+# One ingestion at a time: two concurrent uploads would race to replace the
+# index and double peak memory on a 512 MB instance.
+_ingest_lock = asyncio.Lock()
 
-# Python 3.8 compatibility: asyncio.to_thread was added in 3.9
-async def run_in_thread(func, *args, **kwargs):
-    """Run a blocking function in a thread pool executor."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+
+class TextIngestRequest(BaseModel):
+    text: str = Field(..., max_length=2_000_000)
+    title: str = Field("Pasted Text", max_length=200)
+
+
+async def _run_ingest(func, *args) -> dict:
+    async with _ingest_lock:
+        result = await asyncio.to_thread(func, *args)
+    # Old answers are about the previous document; don't let them leak into new ones.
+    conversations.clear()
+    return {"status": "success", **result}
 
 
 @router.post("/ingest")
 async def ingest_document(file: UploadFile = File(...)):
-    """
-    Accept a PDF upload, run the full ingestion pipeline, and persist
-    faiss.index + chunks.pkl so voice queries can use it immediately.
-    """
-    if not file.filename.lower().endswith(".pdf"):
-        return JSONResponse(
-            status_code=400,
-            content={"error": "Only PDF files are supported."},
-        )
+    """Index an uploaded PDF so questions can be asked about it."""
+    filename = file.filename or "document.pdf"
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-    pdf_bytes = await file.read()
-    if len(pdf_bytes) == 0:
-        return JSONResponse(
-            status_code=400,
-            content={"error": "Uploaded file is empty."},
-        )
-
-    # Run blocking pipeline in a thread so the event loop stays free
-    result = await run_in_thread(ingest_pdf_bytes, pdf_bytes, file.filename)
-    return {"status": "success", **result}
-
-
-class TextIngestRequest(BaseModel):
-    text: str
-    title: str = "Pasted Text"
+    pdf_bytes = await read_upload(file, settings.max_upload_mb, "file")
+    return await _run_ingest(ingest_pdf_bytes, pdf_bytes, filename)
 
 
 @router.post("/ingest/text")
 async def ingest_text_document(body: TextIngestRequest):
-    """
-    Accept raw plain text, run the full ingestion pipeline, and persist
-    faiss.index + chunks.pkl so voice queries can use it immediately.
-    """
-    if not body.text.strip():
-        return JSONResponse(
-            status_code=400,
-            content={"error": "Text content is empty."},
-        )
-
-    if len(body.text.strip()) < 50:
-        return JSONResponse(
-            status_code=400,
-            content={"error": "Text is too short to index (minimum 50 characters)."},
-        )
-
-    result = await run_in_thread(ingest_text, body.text, body.title)
-    return {"status": "success", **result}
+    """Index pasted plain text so questions can be asked about it."""
+    text = body.text.strip()
+    if len(text) < 50:
+        raise HTTPException(status_code=400, detail="Text is too short to index (minimum 50 characters).")
+    return await _run_ingest(ingest_text, text, body.title.strip() or "Pasted Text")
 
 
 @router.get("/api/document")
 async def document_status():
-    """Return whether a document index is currently loaded on disk."""
-    loaded = os.path.exists(FAISS_INDEX_PATH) and os.path.exists(CHUNKS_PATH)
-    return {"loaded": loaded}
+    """Report whether a document is loaded, and which one."""
+    return {"loaded": store.is_loaded, **store.meta}

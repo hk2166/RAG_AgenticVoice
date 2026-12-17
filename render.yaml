@@ -6,8 +6,14 @@ services:
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
     envVars:
+      # Secrets: set these in the Render dashboard.
+      - key: ANTHROPIC_API_KEY
+        sync: false
       - key: GEMINI_API_KEY
-        sync: false  # You'll set this manually in the Render dashboard
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
       - key: PYTHON_VERSION
         value: 3.11.9
