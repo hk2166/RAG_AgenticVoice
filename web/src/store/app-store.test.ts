@@ -2,9 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ApiError, api } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
+import { micRecorder } from "@/lib/recorder"
 import { selectBusy, useAppStore } from "./app-store"
 
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
+vi.mock("@/lib/recorder", () => ({
+  micRecorder: { start: vi.fn(() => Promise.resolve()), stop: vi.fn(), cancel: vi.fn(), volume: () => 0 },
+}))
 vi.mock("@/lib/audio-player", () => ({
   audioPlayer: { play: vi.fn(() => Promise.resolve()), stop: vi.fn(), volume: () => 0 },
 }))
@@ -127,8 +131,9 @@ describe("voice", () => {
       if (s.phase !== prev.phase) phases.push(s.phase)
     })
 
-    useAppStore.getState().startListening()
-    await useAppStore.getState().submitRecording(new Blob(["a"], { type: "audio/webm" }))
+    vi.mocked(micRecorder.stop).mockResolvedValue(new Blob(["a"], { type: "audio/webm" }))
+    await useAppStore.getState().toggleVoice()
+    await useAppStore.getState().toggleVoice()
     unsubscribe()
 
     expect(phases).toEqual(["listening", "transcribing", "thinking", "idle"])
@@ -137,10 +142,33 @@ describe("voice", () => {
 
   it("returns to idle when nothing was heard", async () => {
     vi.spyOn(api, "transcribe").mockRejectedValue(new ApiError("Couldn't make out any speech.", 422))
-    useAppStore.getState().startListening()
-    await useAppStore.getState().submitRecording(new Blob(["a"]))
+    vi.mocked(micRecorder.stop).mockResolvedValue(new Blob(["a"]))
+    await useAppStore.getState().startListening()
+    await useAppStore.getState().stopListening()
     expect(useAppStore.getState().phase).toBe("idle")
     expect(useAppStore.getState().messages).toEqual([])
+  })
+
+  it("drops a recording too short to be a question", async () => {
+    const transcribe = vi.spyOn(api, "transcribe")
+    vi.mocked(micRecorder.stop).mockResolvedValue(null)
+    await useAppStore.getState().startListening()
+    await useAppStore.getState().stopListening()
+    expect(transcribe).not.toHaveBeenCalled()
+    expect(useAppStore.getState().phase).toBe("idle")
+  })
+
+  it("stays idle when the microphone is blocked", async () => {
+    vi.mocked(micRecorder.start).mockRejectedValueOnce(new Error("Microphone access is blocked."))
+    await useAppStore.getState().startListening()
+    expect(useAppStore.getState().phase).toBe("idle")
+  })
+
+  it("tapping the mic while an answer is spoken interrupts it and listens", async () => {
+    useAppStore.setState({ phase: "speaking" })
+    await useAppStore.getState().toggleVoice()
+    expect(audioPlayer.stop).toHaveBeenCalled()
+    expect(useAppStore.getState().phase).toBe("listening")
   })
 })
 

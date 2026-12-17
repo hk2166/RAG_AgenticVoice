@@ -24,3 +24,11 @@ export function statusLine(document: DocumentState, phase: Phase): { label: stri
   if (document.status === "empty") return { label: "Add a document to begin", dot: "bg-muted-foreground" }
   return { label: PHASE_LABEL[phase], dot: PHASE_DOT[phase] }
 }
+
+/** Labels for the single voice control, by phase. */
+export function micLabel(phase: Phase): string {
+  if (phase === "listening") return "Stop and send"
+  if (phase === "speaking") return "Interrupt and ask again"
+  if (phase === "transcribing" || phase === "thinking") return "Working on your answer"
+  return "Ask by voice"
+}
