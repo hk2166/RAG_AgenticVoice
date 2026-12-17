@@ -7,6 +7,10 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content="Ask questions about a PDF or pasted text, by voice or by typing." />
     <title>Voice RAG</title>
+    <script>
+      // Match the system theme before first paint, so dark mode doesn't flash white.
+      document.documentElement.classList.toggle("dark", matchMedia("(prefers-color-scheme: dark)").matches)
+    </script>
   </head>
   <body>
     <div id="root"></div>

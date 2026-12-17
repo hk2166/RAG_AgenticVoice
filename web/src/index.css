@@ -128,6 +128,49 @@
     cursor: pointer;
     }
   html {
-    @apply font-sans;
+    @apply font-sans antialiased;
     }
+  html, body, #root {
+    height: 100%;
+    }
+  h1, h2, h3 {
+    text-wrap: balance;
+    }
+  p {
+    text-wrap: pretty;
+    }
+}
+
+/* Status colours for the assistant's phases, kept to one hue each so the
+   dot, the badge and the orb agree. */
+@theme inline {
+  --color-success: var(--success);
+  --color-listening: var(--listening);
+  --color-thinking: var(--thinking);
+  --color-speaking: var(--speaking);
+}
+:root {
+  --success: oklch(0.62 0.15 150);
+  --listening: oklch(0.6 0.21 25);
+  --thinking: oklch(0.6 0.17 250);
+  --speaking: oklch(0.58 0.2 290);
+}
+.dark {
+  --success: oklch(0.72 0.16 150);
+  --listening: oklch(0.7 0.19 25);
+  --thinking: oklch(0.7 0.14 250);
+  --speaking: oklch(0.7 0.17 290);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+@keyframes indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
 }
