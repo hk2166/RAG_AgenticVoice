@@ -103,9 +103,12 @@ def health_check():
     return {"status": "ok", "document_loaded": store.is_loaded}
 
 
-# Mounted last so it never shadows an API route. The path is absolute, so the
-# server can be started from any working directory.
+# The built web app (web/dist). Mounted last so it never shadows an API route.
+# The path is absolute, so the server can be started from any working directory.
 if settings.frontend_dir.is_dir():
     app.mount("/", StaticFiles(directory=settings.frontend_dir, html=True), name="frontend")
 else:
-    logger.warning("Frontend directory %s not found; serving the API only", settings.frontend_dir)
+    logger.warning(
+        "Web app build not found at %s; serving the API only. Run `npm run build` in web/.",
+        settings.frontend_dir,
+    )

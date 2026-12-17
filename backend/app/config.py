@@ -86,7 +86,7 @@ def load_settings() -> Settings:
         max_upload_mb=_env_int("MAX_UPLOAD_MB", 20),
         max_audio_mb=_env_int("MAX_AUDIO_MB", 10),
         max_sessions=_env_int("MAX_SESSIONS", 500),
-        frontend_dir=Path(_env_str("FRONTEND_DIR", str(_REPO_DIR / "frontend"))),
+        frontend_dir=Path(_env_str("FRONTEND_DIR", str(_REPO_DIR / "web" / "dist"))),
     )
     if settings.chunk_overlap >= settings.chunk_size:
         raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")

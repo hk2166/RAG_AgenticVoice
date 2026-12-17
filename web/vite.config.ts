@@ -16,6 +16,11 @@ export default defineConfig({
     port: 5173,
     proxy: Object.fromEntries(API_ROUTES.map((route) => [route, "http://localhost:8000"])),
   },
+  build: {
+    // The markdown renderer and the three.js voice visuals are large, but both
+    // load lazily after first paint, so their size doesn't delay the page.
+    chunkSizeWarningLimit: 1000,
+  },
   test: {
     environment: "jsdom",
   },
