@@ -1,0 +1,189 @@
+/* ─── Base ──────────────────────────────────────────────── */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font: 100%/1.47 var(--font); /* 17px-ish body leading, like iOS */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-size-adjust: 100%;
+}
+
+html,
+body {
+  height: 100%;
+  height: 100dvh;
+  background: var(--bg);
+  color: var(--label);
+  overflow: hidden;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation; /* no 300ms double-tap delay */
+}
+
+:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--tint) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ─── App shell ─────────────────────────────────────────── */
+
+.app-wrapper {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: var(--content-width);
+  margin: 0 auto;
+  padding: 0 var(--space-4);
+  padding-left: max(var(--space-4), env(safe-area-inset-left));
+  padding-right: max(var(--space-4), env(safe-area-inset-right));
+}
+
+/* ─── Header ────────────────────────────────────────────── */
+
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) 0 var(--space-3);
+  padding-top: max(var(--space-4), env(safe-area-inset-top));
+  flex-shrink: 0;
+}
+
+.header-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.6rem; /* continuous-corner feel at this size */
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #fff;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tint) 82%, #fff), var(--tint));
+  box-shadow: var(--shadow-sm), inset 0 0.5px 0 rgba(255, 255, 255, 0.35);
+}
+.header-icon svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.header-text {
+  flex: 1;
+  min-width: 0;
+}
+.header-text h1 {
+  font-size: 1.0625rem; /* 17px headline */
+  font-weight: 600;
+  line-height: 1.29;
+  letter-spacing: -0.026em;
+}
+.header-text p {
+  font-size: 0.8125rem; /* 13px footnote */
+  line-height: 1.38;
+  letter-spacing: -0.005em;
+  color: var(--label-2);
+}
+
+/* iOS-style switch. The real checkbox stays in the accessibility tree. */
+.toggle-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  flex-shrink: 0;
+}
+.toggle-label input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.toggle-text {
+  font-size: 0.9375rem; /* 15px subheadline */
+  color: var(--label-2);
+  letter-spacing: -0.015em;
+}
+.toggle-track {
+  position: relative;
+  width: 2.6rem;
+  height: 1.6rem;
+  border-radius: var(--radius-pill);
+  background: var(--fill-strong);
+  transition: background-color var(--dur-fast) var(--ease-out);
+  flex-shrink: 0;
+}
+.toggle-thumb {
+  position: absolute;
+  top: 0.125rem;
+  left: 0.125rem;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  transition: transform var(--dur) var(--ease-out), width var(--dur-fast) var(--ease-out);
+}
+.toggle-label input:checked + .toggle-track {
+  background: var(--green);
+}
+.toggle-label input:checked + .toggle-track .toggle-thumb {
+  transform: translateX(1rem);
+}
+/* The thumb stretches while pressed, like UISwitch. */
+.toggle-label:active .toggle-thumb {
+  width: 1.6rem;
+}
+.toggle-label:active input:checked + .toggle-track .toggle-thumb {
+  transform: translateX(0.75rem);
+}
+.toggle-label input:focus-visible + .toggle-track {
+  outline: 3px solid color-mix(in srgb, var(--tint) 55%, transparent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 30rem) {
+  .app-wrapper {
+    padding-left: max(var(--space-3), env(safe-area-inset-left));
+    padding-right: max(var(--space-3), env(safe-area-inset-right));
+  }
+  .header-text p {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle-track,
+  .toggle-thumb {
+    transition-duration: 0ms;
+  }
+}

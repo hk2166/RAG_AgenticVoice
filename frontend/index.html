@@ -4,24 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Voice RAG Agent</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="style.css" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <link rel="stylesheet" href="css/tokens.css?v=7" />
+    <link rel="stylesheet" href="css/shell.css?v=7" />
+    <link rel="stylesheet" href="style.css?v=7" />
   </head>
   <body>
-    <!-- Background orbs -->
-    <div class="bg-orb orb-1"></div>
-    <div class="bg-orb orb-2"></div>
-    <div class="bg-orb orb-3"></div>
-
     <div class="app-wrapper">
       <!-- Header -->
       <header class="app-header">
-        <div class="header-icon">
+        <div class="header-icon" aria-hidden="true">
           <svg
             width="22"
             height="22"
@@ -40,13 +34,13 @@
         </div>
         <div class="header-text">
           <h1>Voice RAG Agent</h1>
-          <p>Powered by Claude</p>
+          <p>Ask questions about your document</p>
         </div>
         <div class="header-controls">
-          <label class="toggle-label" title="Toggle audio responses">
-            <input type="checkbox" id="ttsToggle" checked />
-            <span class="toggle-track"><span class="toggle-thumb"></span></span>
-            <span class="toggle-text">Agent Voice</span>
+          <label class="toggle-label">
+            <span class="toggle-text">Speak answers</span>
+            <input type="checkbox" id="ttsToggle" role="switch" checked />
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
           </label>
         </div>
       </header>
@@ -298,6 +292,6 @@
     <!-- Hidden audio player -->
     <audio id="audioPlayer" style="display: none"></audio>
 
-    <script src="script.js?v=6"></script>
+    <script src="script.js?v=7"></script>
   </body>
 </html>

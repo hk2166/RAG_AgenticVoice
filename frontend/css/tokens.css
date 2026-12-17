@@ -1,0 +1,145 @@
+/* ─── Design tokens ───────────────────────────────────────
+   Apple system colours, light and dark. Every component reads
+   these variables; nothing else hardcodes a colour. */
+
+:root {
+  color-scheme: light dark;
+
+  /* Backgrounds */
+  --bg: #f2f2f7;               /* systemGroupedBackground */
+  --bg-elevated: #ffffff;      /* secondarySystemGroupedBackground */
+  --fill: rgba(120, 120, 128, 0.12);   /* tertiarySystemFill */
+  --fill-strong: rgba(120, 120, 128, 0.2);
+  --separator: rgba(60, 60, 67, 0.18);
+
+  /* Text */
+  --label: #000000;
+  --label-2: rgba(60, 60, 67, 0.6);
+  --label-3: rgba(60, 60, 67, 0.3);
+
+  /* Tints */
+  --tint: #007aff;             /* systemBlue */
+  --tint-soft: rgba(0, 122, 255, 0.12);
+  --green: #34c759;
+  --green-soft: rgba(52, 199, 89, 0.14);
+  --red: #ff3b30;
+  --red-soft: rgba(255, 59, 48, 0.14);
+  --orange: #ff9500;
+  --indigo: #5856d6;
+
+  /* Materials: translucent layers that let content show through */
+  --material: rgba(255, 255, 255, 0.72);
+  --material-edge: rgba(255, 255, 255, 0.6);
+  --blur: blur(20px) saturate(180%);
+
+  /* Messages */
+  --bubble-user: var(--tint);
+  --bubble-user-text: #ffffff;
+  --bubble-ai: #e9e9eb;
+  --bubble-ai-text: var(--label);
+
+  /* Depth */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06);
+
+  /* Shape */
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  /* Spacing (rem so it scales with the user's text size) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  /* Type: the system font already ships optical sizing and tracking */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+
+  /* Motion: critically damped feel, no overshoot for UI that wasn't flicked */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-press: 100ms;
+  --dur-fast: 200ms;
+  --dur: 320ms;
+
+  --content-width: 46rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --bg-elevated: #1c1c1e;
+    --fill: rgba(118, 118, 128, 0.24);
+    --fill-strong: rgba(118, 118, 128, 0.36);
+    --separator: rgba(84, 84, 88, 0.6);
+
+    --label: #ffffff;
+    --label-2: rgba(235, 235, 245, 0.6);
+    --label-3: rgba(235, 235, 245, 0.3);
+
+    --tint: #0a84ff;
+    --tint-soft: rgba(10, 132, 255, 0.18);
+    --green: #30d158;
+    --green-soft: rgba(48, 209, 88, 0.16);
+    --red: #ff453a;
+    --red-soft: rgba(255, 69, 58, 0.16);
+    --orange: #ff9f0a;
+    --indigo: #5e5ce6;
+
+    --material: rgba(30, 30, 32, 0.72);
+    --material-edge: rgba(255, 255, 255, 0.08);
+
+    --bubble-ai: #262629;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.55);
+  }
+}
+
+/* Solid surfaces for people who turned transparency down. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --material: var(--bg-elevated);
+    --blur: none;
+  }
+}
+
+/* Clearer edges and stronger secondary text for increased contrast. */
+@media (prefers-contrast: more) {
+  :root {
+    --separator: rgba(60, 60, 67, 0.5);
+    --label-2: rgba(60, 60, 67, 0.85);
+    --material: var(--bg-elevated);
+    --blur: none;
+  }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root {
+    --separator: rgba(235, 235, 245, 0.45);
+    --label-2: rgba(235, 235, 245, 0.85);
+  }
+}
+
+/* ─── Aliases for the older component styles in style.css ──
+   Removed once every component has moved to the tokens above. */
+:root {
+  --surface: var(--bg-elevated);
+  --surface-hv: var(--fill);
+  --border: var(--separator);
+  --accent: var(--tint);
+  --accent-2: var(--tint);
+  --accent-glow: transparent;
+  --text-1: var(--label);
+  --text-2: var(--label-2);
+  --text-3: var(--label-3);
+  --bg-2: var(--fill);
+  --shadow: var(--shadow-lg);
+}

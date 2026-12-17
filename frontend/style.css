@@ -1,189 +1,5 @@
-/* ─── Reset & Base ─────────────────────────────── */
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-:root {
-  --bg: #09090b;
-  --bg-1: #09090b;
-  --bg-2: rgba(255, 255, 255, 0.03);
-  --surface: rgba(255, 255, 255, 0.05);
-  --surface-hv: rgba(255, 255, 255, 0.08);
-  --border: rgba(255, 255, 255, 0.08);
-  --accent: #6366f1;
-  --accent-2: #a855f7;
-  --accent-glow: rgba(99, 102, 241, 0.4);
-  --text-1: #f8fafc;
-  --text-2: #94a3b8;
-  --text-3: #64748b;
-  --user-bubble: rgba(99, 102, 241, 0.15);
-  --ai-bubble: rgba(255, 255, 255, 0.03);
-  --radius: 20px;
-  --radius-sm: 12px;
-  --shadow: 0 10px 40px -10px rgba(0, 0, 0, 0.8);
-  --font:
-    "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    sans-serif;
-  --glass: rgba(15, 15, 20, 0.7);
-  --glass-border: rgba(255, 255, 255, 0.1);
-}
-
-html,
-body {
-  height: 100%;
-  height: 100dvh;
-  font-family: var(--font);
-  background: var(--bg);
-  color: var(--text-1);
-  overflow: hidden;
-}
-
-/* ─── Background Orbs ──────────────────────────── */
-.bg-orb {
-  position: fixed;
-  border-radius: 50%;
-  filter: blur(80px);
-  pointer-events: none;
-  z-index: 0;
-}
-.orb-1 {
-  width: 500px;
-  height: 500px;
-  background: rgba(124, 109, 240, 0.12);
-  top: -150px;
-  left: -100px;
-  animation: orb-drift 18s ease-in-out infinite alternate;
-}
-.orb-2 {
-  width: 400px;
-  height: 400px;
-  background: rgba(99, 190, 255, 0.08);
-  bottom: -100px;
-  right: -80px;
-  animation: orb-drift 22s ease-in-out infinite alternate-reverse;
-}
-.orb-3 {
-  width: 300px;
-  height: 300px;
-  background: rgba(240, 109, 200, 0.07);
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  animation: orb-drift 15s ease-in-out infinite alternate;
-}
-@keyframes orb-drift {
-  from {
-    transform: translate(0, 0);
-  }
-  to {
-    transform: translate(30px, 20px);
-  }
-}
-
-/* ─── App Shell ────────────────────────────────── */
-.app-wrapper {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  height: 100dvh;
-  max-width: 900px; /* Limit width for nicer chat look */
-  margin: 0 auto;
-  padding: 0 20px;
-}
-
-/* ─── Header ───────────────────────────────────── */
-.app-header {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 16px 20px;
-  margin-top: 12px;
-  border-radius: 24px;
-  background: var(--glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--glass-border);
-  flex-shrink: 0;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
-}
-
-.header-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  flex-shrink: 0;
-  box-shadow: 0 2px 12px var(--accent-glow);
-}
-
-.header-text {
-  flex: 1;
-}
-.header-text h1 {
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: var(--text-1);
-  letter-spacing: -0.02em;
-}
-.header-text p {
-  font-size: 0.72rem;
-  color: var(--text-3);
-  margin-top: 2px;
-  font-weight: 400;
-}
-
-/* Toggle switch */
-.toggle-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  user-select: none;
-}
-.toggle-label input {
-  display: none;
-}
-.toggle-track {
-  width: 36px;
-  height: 20px;
-  border-radius: 10px;
-  background: var(--text-3);
-  position: relative;
-  transition: background 0.25s;
-  flex-shrink: 0;
-}
-.toggle-label input:checked ~ .toggle-track {
-  background: var(--accent);
-}
-.toggle-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  transition: left 0.25s;
-}
-.toggle-label input:checked ~ .toggle-track .toggle-thumb {
-  left: 18px;
-}
-.toggle-text {
-  font-size: 0.78rem;
-  color: var(--text-2);
-  font-weight: 500;
-}
-
+/* Component styles not yet moved to the new design system.
+   Base, tokens and header live in css/tokens.css and css/shell.css. */
 /* ─── Conversation Area ────────────────────────── */
 .conversation-area {
   flex: 1;
@@ -222,7 +38,7 @@ body {
   height: 90px;
   border-radius: 50%;
   background: linear-gradient(145deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
-  border: 1px dashed rgba(255, 255, 255, 0.15);
+  border: 1px dashed var(--separator);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -425,10 +241,10 @@ body {
 .chat-form {
   display: flex;
   align-items: center;
-  background: rgba(20, 20, 25, 0.6);
+  background: var(--material);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--separator);
   border-radius: 30px;
   width: 100%;
   max-width: 700px;
@@ -544,18 +360,6 @@ body {
   }
 }
 
-.hidden {
-  display: none !important;
-}
-.mic-footer {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 1px 0 28px;
-  gap: 14px;
-  flex-shrink: 0;
-}
-
 /* Waveform */
 .waveform {
   display: flex;
@@ -585,27 +389,6 @@ body {
 .waveform span:nth-child(3) {
   animation-delay: 0.2s;
 }
-.waveform span:nth-child(4) {
-  animation-delay: 0.3s;
-}
-.waveform span:nth-child(5) {
-  animation-delay: 0.2s;
-}
-.waveform span:nth-child(6) {
-  animation-delay: 0.1s;
-}
-.waveform span:nth-child(7) {
-  animation-delay: 0s;
-}
-.waveform span:nth-child(8) {
-  animation-delay: 0.15s;
-}
-.waveform span:nth-child(9) {
-  animation-delay: 0.25s;
-}
-.waveform span:nth-child(10) {
-  animation-delay: 0.05s;
-}
 @keyframes wave-bar {
   0%,
   100% {
@@ -616,117 +399,6 @@ body {
     height: 22px;
     opacity: 1;
   }
-}
-
-/* Mic button */
-.mic-btn {
-  position: relative;
-  width: 72px;
-  height: 72px;
-  border-radius: 50%;
-  border: none;
-  cursor: pointer;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow:
-    0 4px 20px var(--accent-glow),
-    0 0 0 0 var(--accent-glow);
-  transition:
-    transform 0.15s,
-    box-shadow 0.3s,
-    background 0.3s;
-  outline: none;
-}
-.mic-btn:hover {
-  transform: scale(1.06);
-  box-shadow:
-    0 6px 28px var(--accent-glow),
-    0 0 0 8px rgba(124, 109, 240, 0.08);
-}
-.mic-btn:active {
-  transform: scale(0.96);
-}
-.mic-btn.recording {
-  background: linear-gradient(135deg, #ef5350, #e91e63);
-  box-shadow:
-    0 4px 20px rgba(239, 83, 80, 0.45),
-    0 0 0 0 rgba(239, 83, 80, 0.3);
-  animation: mic-pulse 1.5s ease-in-out infinite;
-}
-@keyframes mic-pulse {
-  0%,
-  100% {
-    box-shadow:
-      0 4px 20px rgba(239, 83, 80, 0.45),
-      0 0 0 0 rgba(239, 83, 80, 0.25);
-  }
-  50% {
-    box-shadow:
-      0 4px 20px rgba(239, 83, 80, 0.45),
-      0 0 0 18px rgba(239, 83, 80, 0);
-  }
-}
-.mic-btn.processing,
-.mic-btn.speaking {
-  background: linear-gradient(135deg, #555, #333);
-  cursor: default;
-  animation: none;
-}
-
-/* Rings (decorative) */
-.mic-ring {
-  position: absolute;
-  border-radius: 50%;
-  border: 1.5px solid rgba(124, 109, 240, 0.25);
-  transition: opacity 0.3s;
-  pointer-events: none;
-}
-.mic-ring {
-  width: 88px;
-  height: 88px;
-  animation: ring-pulse 3s ease-in-out infinite;
-}
-.mic-ring-2 {
-  width: 106px;
-  height: 106px;
-  animation: ring-pulse 3s ease-in-out 0.8s infinite;
-}
-@keyframes ring-pulse {
-  0%,
-  100% {
-    opacity: 0.4;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.1;
-    transform: scale(1.04);
-  }
-}
-.mic-btn.recording .mic-ring {
-  border-color: rgba(239, 83, 80, 0.4);
-}
-.mic-btn.recording .mic-ring-2 {
-  border-color: rgba(239, 83, 80, 0.2);
-}
-
-/* Show/hide mic vs stop icon */
-.stop-icon {
-  display: none;
-}
-.mic-btn.recording .mic-icon {
-  display: none;
-}
-.mic-btn.recording .stop-icon {
-  display: block;
-}
-
-.mic-hint {
-  font-size: 0.75rem;
-  color: var(--text-3);
-  font-weight: 400;
 }
 
 /* ─── Error toast ──────────────────────────────── */
@@ -758,23 +430,6 @@ body {
 
 /* ── Tablets / small-medium screens ────────────── */
 @media (max-width: 640px) {
-  .app-wrapper {
-    padding: 0 12px;
-  }
-
-  /* Header: let toggle text shrink gracefully */
-  .app-header {
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: 18px;
-  }
-  .header-text h1 {
-    font-size: 1rem;
-  }
-  .toggle-text {
-    font-size: 0.72rem;
-  }
-
   /* Upload idle: wrap button below text */
   .upload-idle {
     flex-wrap: wrap;
@@ -827,64 +482,10 @@ body {
     padding: 10px 13px;
   }
 
-  /* Background orbs: shrink to avoid overflow */
-  .orb-1 {
-    width: 300px;
-    height: 300px;
-  }
-  .orb-2 {
-    width: 240px;
-    height: 240px;
-  }
-  .orb-3 {
-    width: 180px;
-    height: 180px;
-  }
 }
 
 /* ── Small phones ──────────────────────────────── */
 @media (max-width: 480px) {
-  .app-wrapper {
-    padding: 0 8px;
-  }
-
-  /* Header: stack into two rows */
-  .app-header {
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 12px;
-    margin-top: 8px;
-    border-radius: 16px;
-  }
-  .header-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-  }
-  .header-icon svg {
-    width: 18px;
-    height: 18px;
-  }
-  .header-text {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .header-text h1 {
-    font-size: 0.95rem;
-  }
-  .header-text p {
-    font-size: 0.68rem;
-  }
-  /* Push toggle to its own full-width row */
-  .header-controls {
-    flex-basis: 100%;
-    display: flex;
-    justify-content: flex-end;
-    border-top: 1px solid var(--border);
-    padding-top: 6px;
-    margin-top: 2px;
-  }
-
   /* Source toggle stays compact */
   .source-toggle {
     margin: 8px 12px 0;
@@ -1034,35 +635,10 @@ body {
     font-size: 0.75rem;
   }
 
-  /* Background orbs: smaller still */
-  .orb-1 {
-    width: 220px;
-    height: 220px;
-    filter: blur(60px);
-  }
-  .orb-2 {
-    width: 180px;
-    height: 180px;
-    filter: blur(60px);
-  }
-  .orb-3 {
-    width: 140px;
-    height: 140px;
-    filter: blur(50px);
-  }
 }
 
 /* ── Very small screens (e.g. iPhone SE, 320px) ── */
 @media (max-width: 360px) {
-  .app-wrapper {
-    padding: 0 6px;
-  }
-  .app-header {
-    padding: 8px 10px;
-  }
-  .header-text h1 {
-    font-size: 0.88rem;
-  }
   .chat-input {
     padding: 8px 6px;
     font-size: 0.85rem;
@@ -1129,8 +705,8 @@ body {
   flex-shrink: 0;
   padding: 8px 18px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--separator);
+  background: var(--fill);
   color: var(--text-1);
   font-size: 0.85rem;
   font-weight: 500;
@@ -1364,16 +940,4 @@ body {
   color: var(--text-2);
   border-color: var(--text-3);
   background: var(--surface-hv);
-}
-
-/* mic disabled state */
-.mic-btn:disabled:not(.recording) {
-  background: linear-gradient(135deg, #333, #222);
-  box-shadow: none;
-  cursor: not-allowed;
-  transform: none;
-}
-.mic-btn:disabled:not(.recording) .mic-ring,
-.mic-btn:disabled:not(.recording) .mic-ring-2 {
-  opacity: 0;
 }
