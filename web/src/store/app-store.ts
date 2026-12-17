@@ -7,6 +7,7 @@ import { persist } from "zustand/middleware"
 
 import { api, base64ToBlob, resetSession, type DocumentInfo } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
+import { micRecorder } from "@/lib/recorder"
 
 export type SourceKind = "pdf" | "text"
 
@@ -52,7 +53,10 @@ interface AppState extends Settings {
   indexText(text: string, title: string): Promise<boolean>
   ask(question: string, via?: ChatMessage["via"]): Promise<void>
   retry(messageId: string): Promise<void>
-  startListening(): void
+  /** The one voice control: start listening, send what was said, or interrupt speech. */
+  toggleVoice(): Promise<void>
+  startListening(): Promise<void>
+  stopListening(): Promise<void>
   cancelListening(): void
   submitRecording(audio: Blob): Promise<void>
   stopSpeaking(): void
@@ -174,13 +178,38 @@ export const useAppStore = create<AppState>()(
           await get().ask(failed.text, failed.via)
         },
 
-        startListening() {
-          if (get().document.status !== "ready") return
+        async toggleVoice() {
+          const { phase } = get()
+          if (phase === "listening") return get().stopListening()
+          if (phase === "speaking") get().stopSpeaking()
+          if (get().phase === "idle") return get().startListening()
+        },
+
+        async startListening() {
+          if (get().document.status !== "ready" || get().phase !== "idle") return
           audioPlayer.stop()
+          try {
+            await micRecorder.start(() => void get().stopListening())
+          } catch (error) {
+            toast.error(errorMessage(error))
+            return
+          }
           set({ phase: "listening" })
         },
 
+        async stopListening() {
+          if (get().phase !== "listening") return
+          const audio = await micRecorder.stop()
+          if (!audio) {
+            set({ phase: "idle" })
+            toast("Didn't catch that. Tap the mic, ask your question, then tap again to send.")
+            return
+          }
+          await get().submitRecording(audio)
+        },
+
         cancelListening() {
+          micRecorder.cancel()
           if (get().phase === "listening") set({ phase: "idle" })
         },
 

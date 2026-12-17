@@ -25,7 +25,7 @@ const SUGGESTIONS = [
 ]
 
 /** The conversation and the composer under it. */
-export function ChatView({ voiceSlot }: { voiceSlot?: ReactNode }) {
+export function ChatView({ voiceSlot, banner }: { voiceSlot?: ReactNode; banner?: ReactNode }) {
   const messages = useAppStore((s) => s.messages)
   const phase = useAppStore((s) => s.phase)
 
@@ -44,7 +44,7 @@ export function ChatView({ voiceSlot }: { voiceSlot?: ReactNode }) {
           <ConversationScrollButton aria-label="Scroll to the latest message" />
         </Conversation>
       )}
-      <Composer voiceSlot={voiceSlot} />
+      <Composer voiceSlot={voiceSlot} banner={banner} />
     </div>
   )
 }
@@ -208,7 +208,7 @@ function Step({ n, icon, title, children }: { n: number; icon: ReactNode; title:
   )
 }
 
-function Composer({ voiceSlot }: { voiceSlot?: ReactNode }) {
+function Composer({ voiceSlot, banner }: { voiceSlot?: ReactNode; banner?: ReactNode }) {
   const ready = useAppStore((s) => s.document.status === "ready")
   const busy = useAppStore(selectBusy)
   const ask = useAppStore((s) => s.ask)
@@ -232,7 +232,8 @@ function Composer({ voiceSlot }: { voiceSlot?: ReactNode }) {
   }
 
   return (
-    <div className="shrink-0 px-4 pb-4 sm:px-8 sm:pb-6 lg:px-12">
+    <div className="shrink-0 space-y-2 px-4 pb-4 sm:px-8 sm:pb-6 lg:px-12">
+      {banner}
       <form
         className="mx-auto flex w-full max-w-5xl items-end gap-2 rounded-2xl border bg-card p-2 shadow-sm transition focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30"
         onSubmit={(e) => {
@@ -252,7 +253,7 @@ function Composer({ voiceSlot }: { voiceSlot?: ReactNode }) {
           onKeyDown={onKeyDown}
           disabled={!ready}
           rows={1}
-          placeholder={ready ? "Ask a question about your document" : "Add a document to start asking"}
+          placeholder={ready ? "Ask a question, or tap the mic" : "Add a document to start asking"}
           className="max-h-48 min-h-10 flex-1 resize-none border-0 bg-transparent px-2 py-2.5 text-[0.9375rem] shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
         <Button type="submit" size="icon" className="size-10 shrink-0 rounded-xl" disabled={!canSend} aria-label="Send">
@@ -261,7 +262,8 @@ function Composer({ voiceSlot }: { voiceSlot?: ReactNode }) {
       </form>
       <p className="mx-auto mt-2 hidden w-full max-w-5xl px-2 text-xs text-muted-foreground sm:block">
         <kbd className="font-sans">Enter</kbd> to send, <kbd className="font-sans">Shift</kbd> +{" "}
-        <kbd className="font-sans">Enter</kbd> for a new line
+        <kbd className="font-sans">Enter</kbd> for a new line, <kbd className="font-sans">Space</kbd> outside
+        the box to talk
       </p>
     </div>
   )
