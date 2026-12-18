@@ -152,7 +152,7 @@ Every setting can be overridden with an environment variable or a line in `backe
 | `LLM_MODEL`         | `claude-opus-4-8`    | Model that writes the spoken answer                         |
 | `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for query rewrite, rerank and document summaries      |
 | `STT_MODEL`         | `gemini-2.5-flash`   | Gemini transcription model                                  |
-| `TTS_VOICE`         | `en-IN-NeerjaNeural` | Any Edge-TTS voice name                                     |
+| `TTS_VOICE`         | `en-IN-NeerjaNeural` | Default Edge-TTS voice; people can pick from `/api/voices`  |
 | `CHUNK_SIZE`        | `800`                | Characters per chunk                                        |
 | `CHUNK_OVERLAP`     | `120`                | Characters shared between neighbouring chunks               |
 | `RETRIEVAL_K`       | `12`                 | Candidates pulled from FAISS                                |
@@ -182,6 +182,16 @@ curl -X POST http://localhost:8000/chat \
 ```
 
 Returns `{"question": "...", "answer": "..."}`, plus `audio_base64` (MP3) when `tts` is true. Returns 409 if no document is loaded.
+
+Add `"voice": "en-GB-OliverNeural"` to read the answer in another voice. It must be one of `/api/voices`; anything else is refused with 422 before the answer is written. Without it, `TTS_VOICE` is used.
+
+### GET `/api/voices`
+
+```json
+{ "default": "en-IN-NeerjaNeural", "voices": [{ "id": "en-IN-NeerjaNeural", "label": "Neerja · Indian English" }, "..."] }
+```
+
+A short curated list of Edge-TTS voices. `TTS_VOICE` is always in it, even when it isn't one of the curated ones.
 
 ### POST `/voice/text`
 

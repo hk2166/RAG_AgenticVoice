@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type DragEvent } from "react"
-import { FileText, FileUp, Link2, LoaderCircle, RefreshCw, TextCursorInput } from "lucide-react"
+import { useEffect, useId, useRef, useState, type DragEvent } from "react"
+import { ChevronDown, FileText, FileUp, Link2, LoaderCircle, RefreshCw, TextCursorInput } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -399,6 +399,53 @@ function Preferences() {
         </div>
         <Switch id={id} checked={speakAnswers} onCheckedChange={setSpeakAnswers} />
       </div>
+      <VoicePicker />
     </section>
+  )
+}
+
+function VoicePicker() {
+  const voices = useAppStore((s) => s.voices)
+  const voice = useAppStore((s) => s.voice)
+  const defaultVoice = useAppStore((s) => s.defaultVoice)
+  const speakAnswers = useAppStore((s) => s.speakAnswers)
+  const loadVoices = useAppStore((s) => s.loadVoices)
+  const setVoice = useAppStore((s) => s.setVoice)
+  const ids = { select: useId(), hint: useId() }
+
+  useEffect(() => {
+    void loadVoices()
+  }, [loadVoices])
+
+  // Without the list there's nothing to choose; answers use the server's default.
+  if (!voices.length) return null
+
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={ids.select}>Voice</Label>
+      <div className="relative">
+        <select
+          id={ids.select}
+          value={voice ?? defaultVoice ?? voices[0].id}
+          onChange={(e) => setVoice(e.target.value)}
+          disabled={!speakAnswers}
+          aria-describedby={ids.hint}
+          className="h-8 w-full appearance-none rounded-lg border border-input bg-transparent py-1 pr-8 pl-2.5 text-base transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30"
+        >
+          {voices.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+      </div>
+      <p id={ids.hint} className="text-xs text-muted-foreground">
+        {speakAnswers ? "Used for the next answer read aloud." : "Turn on Speak answers to use a voice."}
+      </p>
+    </div>
   )
 }

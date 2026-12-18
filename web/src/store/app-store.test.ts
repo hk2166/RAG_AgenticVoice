@@ -191,7 +191,7 @@ describe("asking", () => {
 
     await useAppStore.getState().ask("Q")
 
-    expect(api.chat).toHaveBeenCalledWith("Q", true)
+    expect(api.chat).toHaveBeenCalledWith("Q", true, undefined)
     expect(audioPlayer.play).toHaveBeenCalledOnce()
     expect(useAppStore.getState().phase).toBe("idle")
   })
@@ -246,6 +246,63 @@ describe("voice", () => {
     await useAppStore.getState().toggleVoice()
     expect(audioPlayer.stop).toHaveBeenCalled()
     expect(useAppStore.getState().phase).toBe("listening")
+  })
+})
+
+describe("voices", () => {
+  const list = {
+    default: "en-IN-NeerjaNeural",
+    voices: [
+      { id: "en-IN-NeerjaNeural", label: "Neerja" },
+      { id: "en-GB-OliverNeural", label: "Oliver" },
+    ],
+  }
+
+  it("loads the voices the server offers", async () => {
+    vi.spyOn(api, "voices").mockResolvedValue(list)
+    await useAppStore.getState().loadVoices()
+    expect(useAppStore.getState()).toMatchObject({ voices: list.voices, defaultVoice: "en-IN-NeerjaNeural" })
+  })
+
+  it("forgets a saved voice the server no longer offers", async () => {
+    useAppStore.setState({ voice: "en-GB-RyanNeural" })
+    vi.spyOn(api, "voices").mockResolvedValue(list)
+    await useAppStore.getState().loadVoices()
+    expect(useAppStore.getState().voice).toBeNull()
+  })
+
+  it("keeps a saved voice the server still offers", async () => {
+    useAppStore.setState({ voice: "en-GB-OliverNeural" })
+    vi.spyOn(api, "voices").mockResolvedValue(list)
+    await useAppStore.getState().loadVoices()
+    expect(useAppStore.getState().voice).toBe("en-GB-OliverNeural")
+  })
+
+  it("stays usable when the list can't be loaded", async () => {
+    vi.spyOn(api, "voices").mockRejectedValue(new ApiError("Not found", 404))
+    await useAppStore.getState().loadVoices()
+    expect(useAppStore.getState().voices).toEqual([])
+  })
+
+  it("picking the default stores no choice, so it follows the server", () => {
+    useAppStore.setState({ defaultVoice: "en-IN-NeerjaNeural" })
+    useAppStore.getState().setVoice("en-GB-OliverNeural")
+    expect(useAppStore.getState().voice).toBe("en-GB-OliverNeural")
+    useAppStore.getState().setVoice("en-IN-NeerjaNeural")
+    expect(useAppStore.getState().voice).toBeNull()
+  })
+
+  it("asks for spoken answers in the chosen voice", async () => {
+    useAppStore.setState({ document: ready, speakAnswers: true, voice: "en-GB-OliverNeural" })
+    vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A", audio_base64: btoa("mp3") })
+    await useAppStore.getState().ask("Q")
+    expect(api.chat).toHaveBeenCalledWith("Q", true, "en-GB-OliverNeural")
+  })
+
+  it("saves the voice with the other preferences", () => {
+    useAppStore.getState().setVoice("en-GB-OliverNeural")
+    const saved = JSON.parse(localStorage.getItem("voice-rag.settings") ?? "{}")
+    expect(saved.state).toEqual({ speakAnswers: true, voice: "en-GB-OliverNeural" })
   })
 })
 

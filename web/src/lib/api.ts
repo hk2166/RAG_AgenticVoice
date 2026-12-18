@@ -39,6 +39,18 @@ export interface ChatReply {
   audio_base64?: string
 }
 
+export interface VoiceOption {
+  /** Edge-TTS voice name, sent back as `voice` in /chat. */
+  id: string
+  label: string
+}
+
+export interface VoiceList {
+  /** The voice used when a request names none. */
+  default: string
+  voices: VoiceOption[]
+}
+
 const SESSION_KEY = "voice-rag.session"
 
 /** One id per browser tab, so each tab keeps its own conversation memory on the server. */
@@ -101,8 +113,11 @@ export const api = {
 
   ingestUrl: (url: string) => request<DocumentInfo>("/ingest/url", json({ url })),
 
-  chat: (message: string, speak: boolean) =>
-    request<ChatReply>("/chat", json({ message, tts: speak })),
+  /** `voice` is one of `voices()`; leave it out for the server's default. */
+  chat: (message: string, speak: boolean, voice?: string) =>
+    request<ChatReply>("/chat", json({ message, tts: speak, ...(voice ? { voice } : {}) })),
+
+  voices: () => request<VoiceList>("/api/voices"),
 
   transcribe: (audio: Blob) => {
     const form = new FormData()

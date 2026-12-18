@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
-import { api, base64ToBlob, resetSession, type DocumentInfo } from "@/lib/api"
+import { api, base64ToBlob, resetSession, type DocumentInfo, type VoiceOption } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
 import { linkLabel } from "@/lib/links"
 import { micRecorder } from "@/lib/recorder"
@@ -46,12 +46,17 @@ export interface ChatMessage {
 
 interface Settings {
   speakAnswers: boolean
+  /** Chosen voice for spoken answers; null means the server's default. */
+  voice: string | null
 }
 
 interface AppState extends Settings {
   document: DocumentState
   phase: Phase
   messages: ChatMessage[]
+  /** Voices the server offers; empty until loaded, or if they couldn't be. */
+  voices: VoiceOption[]
+  defaultVoice: string | null
 
   loadDocumentStatus(): Promise<void>
   indexPdf(file: File): Promise<boolean>
@@ -68,6 +73,8 @@ interface AppState extends Settings {
   stopSpeaking(): void
   newConversation(): void
   setSpeakAnswers(value: boolean): void
+  loadVoices(): Promise<void>
+  setVoice(id: string | null): void
 }
 
 const newId = () => crypto.randomUUID()
@@ -128,6 +135,9 @@ export const useAppStore = create<AppState>()(
         phase: "idle",
         messages: [],
         speakAnswers: true,
+        voice: null,
+        voices: [],
+        defaultVoice: null,
 
         async loadDocumentStatus() {
           try {
@@ -167,7 +177,7 @@ export const useAppStore = create<AppState>()(
 
           const speak = get().speakAnswers
           try {
-            const reply = await api.chat(text, speak)
+            const reply = await api.chat(text, speak, get().voice ?? undefined)
             set((s) => ({
               messages: [
                 ...s.messages,
@@ -262,12 +272,32 @@ export const useAppStore = create<AppState>()(
           if (!value) get().stopSpeaking()
           set({ speakAnswers: value })
         },
+
+        async loadVoices() {
+          if (get().voices.length) return
+          try {
+            const list = await api.voices()
+            const { voice } = get()
+            set({
+              voices: list.voices,
+              defaultVoice: list.default,
+              // A saved voice the server no longer offers would make every spoken answer fail.
+              voice: voice && list.voices.some((v) => v.id === voice) ? voice : null,
+            })
+          } catch {
+            // Not worth a toast: answers still use the server's default voice.
+          }
+        },
+
+        setVoice(id) {
+          set({ voice: id && id !== get().defaultVoice ? id : null })
+        },
       }
     },
     {
       name: "voice-rag.settings",
       // Only preferences survive a reload; the conversation lives on the server per tab.
-      partialize: (state): Settings => ({ speakAnswers: state.speakAnswers }),
+      partialize: (state): Settings => ({ speakAnswers: state.speakAnswers, voice: state.voice }),
     },
   ),
 )
