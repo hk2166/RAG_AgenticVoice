@@ -1,7 +1,6 @@
 import { useId, useRef, useState, type DragEvent } from "react"
-import { FileText, FileUp, LoaderCircle, RefreshCw, TextCursorInput } from "lucide-react"
+import { ChevronDown, FileText, FileUp, LoaderCircle, Plus, TextCursorInput, Trash2, X } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -9,6 +8,7 @@ import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { describeDocument } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useAppStore, type LoadedDocument } from "@/store/app-store"
@@ -16,12 +16,15 @@ import { useAppStore, type LoadedDocument } from "@/store/app-store"
 const MIN_TEXT = 50
 const MAX_PDF_MB = 20
 
-/** Left column: what the assistant knows about, and how it answers. */
+/** Left column: the documents the assistant knows about, and how it answers. */
 export function SourcePanel({ onDone }: { onDone?: () => void }) {
-  const document = useAppStore((s) => s.document)
-  const [replacing, setReplacing] = useState(false)
+  const checking = useAppStore((s) => s.libraryStatus === "checking")
+  const documents = useAppStore((s) => s.documents)
+  const indexing = useAppStore((s) => s.indexing)
+  const [adding, setAdding] = useState(false)
 
-  const showForm = document.status === "empty" || (document.status === "ready" && replacing)
+  const empty = !checking && documents.length === 0 && !indexing
+  const showForm = (empty || adding) && !indexing
 
   return (
     <div className="flex h-full flex-col">
@@ -29,32 +32,55 @@ export function SourcePanel({ onDone }: { onDone?: () => void }) {
         <img src="/favicon.svg" alt="" className="size-7" />
         <div className="leading-tight">
           <p className="text-sm font-semibold tracking-tight">Voice RAG</p>
-          <p className="text-xs text-muted-foreground">Answers from your document</p>
+          <p className="text-xs text-muted-foreground">Answers from your documents</p>
         </div>
       </div>
 
       <div className="flex-1 space-y-6 overflow-y-auto px-5 pb-6">
         <section aria-labelledby="source-heading" className="space-y-3">
-          <h2 id="source-heading" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            Source
-          </h2>
+          <div className="flex items-baseline justify-between">
+            <h2 id="source-heading" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              Documents
+            </h2>
+            {documents.length > 0 && (
+              <span className="text-xs text-muted-foreground tabular-nums">{documents.length}</span>
+            )}
+          </div>
 
-          {document.status === "checking" && <SourceSkeleton />}
-          {document.status === "indexing" && <IndexingCard name={document.name} kind={document.kind} />}
-          {document.status === "ready" && (
-            <DocumentCard
-              doc={document.doc}
-              replacing={replacing}
-              onReplace={() => setReplacing((r) => !r)}
-            />
+          {checking && <SourceSkeleton />}
+
+          {documents.length > 0 && (
+            <ul className="divide-y overflow-hidden rounded-xl border bg-card shadow-xs">
+              {documents.map((doc) => (
+                <DocumentRow key={doc.id} doc={doc} />
+              ))}
+            </ul>
           )}
+          {documents.length > 1 && (
+            <p className="text-xs text-muted-foreground">Answers use the documents that are switched on.</p>
+          )}
+
+          {indexing && <IndexingCard name={indexing.name} kind={indexing.kind} restoring={indexing.restoring} />}
+
           {showForm && (
             <AddSource
               onIndexed={() => {
-                setReplacing(false)
+                setAdding(false)
                 onDone?.()
               }}
             />
+          )}
+          {!checking && !empty && !indexing && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ml-2 text-muted-foreground"
+              onClick={() => setAdding((a) => !a)}
+              aria-expanded={adding}
+            >
+              {adding ? <X aria-hidden /> : <Plus aria-hidden />}
+              {adding ? "Cancel" : "Add another document"}
+            </Button>
           )}
         </section>
 
@@ -64,48 +90,74 @@ export function SourcePanel({ onDone }: { onDone?: () => void }) {
       </div>
 
       <p className="border-t px-5 py-4 text-xs leading-relaxed text-muted-foreground">
-        Answers come only from the document you add. If it isn't in there, the assistant says so.
+        Answers come only from your documents. If the answer isn't in them, the assistant says so. Your
+        documents are private to this browser.
       </p>
     </div>
   )
 }
 
-function DocumentCard({
-  doc,
-  replacing,
-  onReplace,
-}: {
-  doc: LoadedDocument
-  replacing: boolean
-  onReplace: () => void
-}) {
+function DocumentRow({ doc }: { doc: LoadedDocument }) {
+  const included = useAppStore((s) => !s.excluded.includes(doc.id))
+  const toggleDocument = useAppStore((s) => s.toggleDocument)
+  const removeDocument = useAppStore((s) => s.removeDocument)
+  const switchId = useId()
   const Icon = doc.kind === "pdf" ? FileText : TextCursorInput
+
   return (
-    <div className="rounded-xl border bg-card p-4 shadow-xs">
-      <div className="flex items-start gap-3">
-        <div className="grid size-10 shrink-0 place-items-center rounded-lg bg-success/12 text-success">
-          <Icon className="size-5" aria-hidden />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium" title={doc.name}>
-            {doc.name}
-          </p>
-          <p className="mt-0.5 text-xs text-muted-foreground">{describeDocument(doc) || "Indexed"}</p>
-        </div>
-        <Badge variant="secondary" className="gap-1.5">
-          <span className="size-1.5 rounded-full bg-success" aria-hidden />
-          Ready
-        </Badge>
+    <li className="group flex items-center gap-3 px-3 py-3">
+      <div
+        className={cn(
+          "grid size-9 shrink-0 place-items-center rounded-lg transition-colors",
+          included ? "bg-success/12 text-success" : "bg-muted text-muted-foreground",
+        )}
+      >
+        <Icon className="size-4.5" aria-hidden />
       </div>
-      <Button variant="ghost" size="sm" className="mt-3 -ml-2 text-muted-foreground" onClick={onReplace}>
-        <RefreshCw aria-hidden />
-        {replacing ? "Keep this document" : "Replace document"}
-      </Button>
-    </div>
+      <label htmlFor={switchId} className="min-w-0 flex-1 cursor-pointer">
+        <span
+          className={cn("block truncate text-sm font-medium", !included && "text-muted-foreground")}
+          title={doc.name}
+        >
+          {doc.name}
+        </span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {included ? describeDocument(doc) || "Indexed" : "Not used in answers"}
+        </span>
+      </label>
+      <Switch
+        id={switchId}
+        checked={included}
+        onCheckedChange={() => toggleDocument(doc.id)}
+        aria-label={`Use ${doc.name} in answers`}
+      />
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-muted-foreground hover:text-destructive"
+            onClick={() => void removeDocument(doc.id)}
+            aria-label={`Remove ${doc.name}`}
+          >
+            <Trash2 aria-hidden />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Remove</TooltipContent>
+      </Tooltip>
+    </li>
   )
 }
 
-function IndexingCard({ name, kind }: { name: string; kind: "pdf" | "text" }) {
+function IndexingCard({
+  name,
+  kind,
+  restoring,
+}: {
+  name: string
+  kind: "pdf" | "text"
+  restoring?: boolean
+}) {
   return (
     <div className="rounded-xl border bg-card p-4 shadow-xs" role="status">
       <div className="flex items-center gap-3">
@@ -115,7 +167,11 @@ function IndexingCard({ name, kind }: { name: string; kind: "pdf" | "text" }) {
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{name}</p>
           <p className="text-xs text-muted-foreground">
-            {kind === "pdf" ? "Reading pages and indexing passages…" : "Indexing passages…"}
+            {restoring
+              ? "Restoring your document…"
+              : kind === "pdf"
+                ? "Reading pages and indexing passages…"
+                : "Indexing passages…"}
           </p>
         </div>
       </div>
@@ -127,7 +183,7 @@ function IndexingCard({ name, kind }: { name: string; kind: "pdf" | "text" }) {
 }
 
 function SourceSkeleton() {
-  return <div className="h-[5.5rem] animate-pulse rounded-xl bg-muted" aria-label="Checking for a document" />
+  return <div className="h-[5.5rem] animate-pulse rounded-xl bg-muted" aria-label="Checking for your documents" />
 }
 
 function AddSource({ onIndexed }: { onIndexed: () => void }) {
@@ -271,7 +327,7 @@ function TextForm({ onIndexed }: { onIndexed: () => void }) {
         </p>
       </div>
       <Button type="submit" className="w-full" disabled={tooShort}>
-        Index text
+        Add text
       </Button>
     </form>
   )
@@ -307,6 +363,46 @@ function Preferences() {
         </div>
         <Switch id={handsFreeId} checked={handsFree} onCheckedChange={(value) => void setHandsFree(value)} />
       </div>
+      <SpeechModelPicker />
     </section>
+  )
+}
+
+/** Choose the speech recognition model. The next recording uses it; no reload needed. */
+function SpeechModelPicker() {
+  const models = useAppStore((s) => s.speechModels)
+  const chosen = useAppStore((s) => s.sttModel ?? s.defaultSpeechModel ?? "")
+  const fallback = useAppStore((s) => s.defaultSpeechModel)
+  const setSttModel = useAppStore((s) => s.setSttModel)
+  const ids = { select: useId(), hint: useId() }
+
+  if (models.length === 0) return null
+
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={ids.select}>Speech recognition</Label>
+      <div className="relative">
+        <select
+          id={ids.select}
+          value={chosen}
+          onChange={(e) => setSttModel(e.target.value)}
+          aria-describedby={ids.hint}
+          className="h-9 w-full appearance-none rounded-md border border-input bg-transparent py-1 pr-8 pl-3 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+        >
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.id === fallback ? `${m.label} (default)` : m.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+      </div>
+      <p id={ids.hint} className="text-xs text-muted-foreground">
+        Turns your voice into text. Switch if voice questions aren&apos;t being understood.
+      </p>
+    </div>
   )
 }

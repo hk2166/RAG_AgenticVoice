@@ -4,11 +4,11 @@ import { Button } from "@/components/ui/button"
 import { micLabel } from "@/components/app/phase"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
-import { useAppStore } from "@/store/app-store"
+import { selectCanAsk, useAppStore } from "@/store/app-store"
 
 export function MicButton({ size = "default", className }: { size?: "default" | "lg"; className?: string }) {
   const phase = useAppStore((s) => s.phase)
-  const ready = useAppStore((s) => s.document.status === "ready")
+  const ready = useAppStore(selectCanAsk)
   const toggleVoice = useAppStore((s) => s.toggleVoice)
   const handsFree = useAppStore((s) => s.handsFree)
 

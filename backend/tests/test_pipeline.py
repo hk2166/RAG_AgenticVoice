@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from app.improved_query.query_rewrite import rewrite_query
 from app.llm.memory import ConversationStore, Turn
 from app.query_ranker.rerank import parse_ranking, rerank
@@ -77,3 +79,26 @@ def test_rewrite_sees_history_and_strips_label(llm):
 def test_rewrite_falls_back_to_question_on_error(llm):
     llm.fail = True
     assert run(rewrite_query("what is it", [])) == "what is it"
+
+
+# ── Retrieval ───────────────────────────────────────────────
+
+
+def test_retrieve_still_rewrites_then_searches(llm):
+    from app.ingestion.ingest import ingest_text
+    from app.retrieval.library import library
+    from app.retrieval.retrieve import retrieve
+
+    library.add("pipeline-owner", ingest_text("The traffic project uses cameras at busy junctions. " * 3, "Doc"))
+    hits = run(retrieve("traffic cameras", [], "pipeline-owner"))
+    assert hits and "cameras" in hits[0].chunk
+    assert llm.calls_for("standalone search query")  # the rewrite ran first
+
+
+def test_retrieve_without_a_document_fails_fast(llm):
+    from app.retrieval.retrieve import retrieve
+    from app.retrieval.store import NoDocumentLoaded
+
+    with pytest.raises(NoDocumentLoaded):
+        run(retrieve("anything", [], "pipeline-owner"))
+    assert llm.calls == []

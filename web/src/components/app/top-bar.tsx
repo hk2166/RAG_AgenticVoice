@@ -7,10 +7,15 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
-import { selectBusy, useAppStore } from "@/store/app-store"
+import { useShallow } from "zustand/react/shallow"
+
+import { describeLibrary, selectActiveDocuments, selectBusy, useAppStore } from "@/store/app-store"
 
 export function TopBar() {
-  const document = useAppStore((s) => s.document)
+  const active = useAppStore(useShallow(selectActiveDocuments))
+  const total = useAppStore((s) => s.documents.length)
+  const checking = useAppStore((s) => s.libraryStatus === "checking")
+  const indexing = useAppStore((s) => s.indexing)
   const phase = useAppStore((s) => s.phase)
   const hasMessages = useAppStore((s) => s.messages.length > 0)
   const busy = useAppStore(selectBusy)
@@ -19,21 +24,21 @@ export function TopBar() {
   const endHandsFree = useAppStore((s) => s.endHandsFree)
   const [sourcesOpen, setSourcesOpen] = useState(false)
 
-  const status = statusLine(document, phase, handsFree)
-  const pulsing = phase !== "idle" || document.status === "indexing"
-  const title = document.status === "ready" ? document.doc.name : "No document yet"
+  const status = statusLine({ checking, total, active: active.length, indexing }, phase, handsFree)
+  const pulsing = phase !== "idle" || indexing !== null
+  const title = total > 0 && active.length === 0 ? "All documents switched off" : describeLibrary(active)
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3 sm:px-5">
       <Sheet open={sourcesOpen} onOpenChange={setSourcesOpen}>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Show source and settings">
+          <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Show documents and settings">
             <Menu aria-hidden />
           </Button>
         </SheetTrigger>
         <SheetContent side="left" className="w-[22rem] p-0">
-          <SheetTitle className="sr-only">Source and settings</SheetTitle>
-          <SheetDescription className="sr-only">Add a document and change how answers are given.</SheetDescription>
+          <SheetTitle className="sr-only">Documents and settings</SheetTitle>
+          <SheetDescription className="sr-only">Add documents, choose which ones answers use, and change how answers are given.</SheetDescription>
           <SourcePanel onDone={() => setSourcesOpen(false)} />
         </SheetContent>
       </Sheet>

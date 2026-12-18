@@ -22,6 +22,19 @@ def session_id(x_session_id: str | None = Header(default=None)) -> str:
     return x_session_id
 
 
+def client_id(x_client_id: str | None = Header(default=None)) -> str:
+    """
+    The browser keeps one random id per browser (localStorage), so a visitor's
+    documents are theirs alone and outlive a single tab or conversation.
+    Clients that send none share one library.
+    """
+    if x_client_id is None:
+        return DEFAULT_SESSION
+    if not _SESSION_ID.match(x_client_id):
+        raise HTTPException(status_code=400, detail="Invalid X-Client-Id header.")
+    return x_client_id
+
+
 async def read_upload(upload: UploadFile, max_mb: int, kind: str) -> bytes:
     """Read an upload, rejecting empty files and files over ``max_mb`` megabytes."""
     limit = max_mb * 1024 * 1024

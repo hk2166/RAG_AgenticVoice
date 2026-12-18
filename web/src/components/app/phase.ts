@@ -1,4 +1,4 @@
-import type { DocumentState, Phase } from "@/store/app-store"
+import type { IndexingJob, Phase } from "@/store/app-store"
 
 export const PHASE_LABEL: Record<Phase, string> = {
   idle: "Ready",
@@ -17,17 +17,32 @@ export const PHASE_DOT: Record<Phase, string> = {
   speaking: "bg-speaking",
 }
 
+export interface LibrarySummary {
+  checking: boolean
+  total: number
+  active: number
+  indexing: IndexingJob | null
+}
+
 /** One line telling the user where things stand. */
 export function statusLine(
-  document: DocumentState,
+  library: LibrarySummary,
   phase: Phase,
   handsFree = false,
 ): { label: string; dot: string } {
-  if (document.status === "checking") return { label: "Connecting", dot: "bg-muted-foreground" }
-  if (document.status === "indexing") return { label: `Indexing ${document.name}`, dot: "bg-thinking" }
-  if (document.status === "empty") return { label: "Add a document to begin", dot: "bg-muted-foreground" }
-  if (handsFree && phase === "idle") return { label: "Hands-free · Tap the mic to start", dot: PHASE_DOT.idle }
-  return { label: handsFree ? `Hands-free · ${PHASE_LABEL[phase]}` : PHASE_LABEL[phase], dot: PHASE_DOT[phase] }
+  if (library.checking) return { label: "Connecting", dot: "bg-muted-foreground" }
+  // A turn in progress matters more than a document indexing in the background.
+  if (phase !== "idle") {
+    return { label: handsFree ? `Hands-free · ${PHASE_LABEL[phase]}` : PHASE_LABEL[phase], dot: PHASE_DOT[phase] }
+  }
+  if (library.indexing) {
+    const verb = library.indexing.restoring ? "Restoring" : "Indexing"
+    return { label: `${verb} ${library.indexing.name}`, dot: "bg-thinking" }
+  }
+  if (library.total === 0) return { label: "Add a document to begin", dot: "bg-muted-foreground" }
+  if (library.active === 0) return { label: "Turn on a document to ask", dot: "bg-muted-foreground" }
+  if (handsFree) return { label: "Hands-free · Tap the mic to start", dot: PHASE_DOT.idle }
+  return { label: PHASE_LABEL[phase], dot: PHASE_DOT[phase] }
 }
 
 /** Labels for the single voice control, by phase. */

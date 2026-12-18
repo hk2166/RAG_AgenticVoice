@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { ArrowUp, AudioLines, FileSearch, Mic, RotateCcw, Square } from "lucide-react"
 
+import { SourceChips } from "@/components/app/source-chips"
 import { Button } from "@/components/ui/button"
 import {
   Conversation,
@@ -11,7 +12,9 @@ import { Message, MessageContent } from "@/components/ui/message"
 import { Textarea } from "@/components/ui/textarea"
 import { formatTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { selectBusy, useAppStore, type ChatMessage } from "@/store/app-store"
+import { useShallow } from "zustand/react/shallow"
+
+import { selectActiveDocuments, selectBusy, selectCanAsk, useAppStore, type ChatMessage } from "@/store/app-store"
 
 // The markdown renderer is large; load it after the first paint and show
 // plain text until it arrives.
@@ -73,6 +76,7 @@ function ChatBubble({ message }: { message: ChatMessage }) {
             </Suspense>
           )}
         </MessageContent>
+        {!isUser && message.sources && <SourceChips sources={message.sources} />}
         <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
           {message.via === "voice" && isUser && (
             <span className="inline-flex items-center gap-1">
@@ -100,8 +104,10 @@ function ChatBubble({ message }: { message: ChatMessage }) {
 function PendingTurn() {
   const phase = useAppStore((s) => s.phase)
   const stopSpeaking = useAppStore((s) => s.stopSpeaking)
+  // Once the answer starts streaming in, it speaks for itself.
+  const answering = useAppStore((s) => s.messages.at(-1)?.role === "assistant")
 
-  if (phase === "transcribing" || phase === "thinking") {
+  if (phase === "transcribing" || (phase === "thinking" && !answering)) {
     return (
       <Message from="assistant" className="py-3">
         <div className="flex items-center gap-3 text-sm text-muted-foreground" role="status">
@@ -135,19 +141,42 @@ function PendingTurn() {
 }
 
 function EmptyState() {
-  const document = useAppStore((s) => s.document)
+  const active = useAppStore(useShallow(selectActiveDocuments))
+  const total = useAppStore((s) => s.documents.length)
   const ask = useAppStore((s) => s.ask)
 
-  if (document.status === "ready") {
+  if (total > 0 && active.length === 0) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto">
+        <div className="mx-auto w-full max-w-5xl px-4 pb-8 sm:px-8 lg:px-12">
+          <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+            Every document is switched off.
+          </h1>
+          <p className="mt-3 max-w-xl text-muted-foreground">
+            Turn on at least one in the documents list, and answers will come from it.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  if (active.length > 0) {
     return (
       <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto">
         <div className="mx-auto w-full max-w-5xl px-4 pb-8 sm:px-8 lg:px-12">
           <p className="text-sm text-muted-foreground">Ready to answer from</p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-            {document.doc.name}
+            {active.length === 1 ? active[0].name : `${active.length} documents`}
           </h1>
+          {active.length > 1 && (
+            <p className="mt-2 max-w-2xl truncate text-sm text-muted-foreground">
+              {active.map((d) => d.name).join(" · ")}
+            </p>
+          )}
           <p className="mt-3 max-w-xl text-muted-foreground">
-            Ask anything about it. Type below, or press the mic and just say it.
+            {active.length === 1
+              ? "Ask anything about it. Type below, or press the mic and just say it."
+              : "Ask about any of them, or ask them to be compared. Type below, or press the mic."}
           </p>
           <div className="mt-8 grid gap-2 sm:grid-cols-2">
             {SUGGESTIONS.map((question) => (
@@ -209,7 +238,7 @@ function Step({ n, icon, title, children }: { n: number; icon: ReactNode; title:
 }
 
 function Composer({ voiceSlot, banner }: { voiceSlot?: ReactNode; banner?: ReactNode }) {
-  const ready = useAppStore((s) => s.document.status === "ready")
+  const ready = useAppStore(selectCanAsk)
   const busy = useAppStore(selectBusy)
   const ask = useAppStore((s) => s.ask)
   const [draft, setDraft] = useState("")

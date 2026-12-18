@@ -12,7 +12,7 @@ import { WaveGridBackground } from "@/components/ui/wave-grid-background"
 import { useReducedMotion } from "@/hooks/use-media-query"
 import { audioPlayer } from "@/lib/audio-player"
 import { micRecorder } from "@/lib/recorder"
-import { useAppStore, type Phase } from "@/store/app-store"
+import { selectCanAsk, useAppStore, type Phase } from "@/store/app-store"
 
 const ORB_STATE: Record<Phase, AgentState> = {
   idle: null,
@@ -78,7 +78,7 @@ function VoiceOrb({ className }: { className: string }) {
 /** Right-hand panel on wide screens: the orb on a dark, reactive grid. */
 export function VoiceStage() {
   const phase = useAppStore((s) => s.phase)
-  const ready = useAppStore((s) => s.document.status === "ready")
+  const ready = useAppStore(selectCanAsk)
   const handsFree = useAppStore((s) => s.handsFree)
   const endHandsFree = useAppStore((s) => s.endHandsFree)
   const lastSpoken = useAppStore((s) => s.messages.findLast((m) => m.role === "user" && m.via === "voice"))
