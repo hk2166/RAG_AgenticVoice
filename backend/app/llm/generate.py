@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -70,6 +71,8 @@ SEARCH_TOOL: dict[str, Any] = {
 }
 
 _MAX_TOKENS = 1024
+# A sentence end followed by the start of another sentence.
+_SECOND_SENTENCE = re.compile(r"""[.!?]["')\]]*\s+\S""")
 # A tool call whose input JSON can't be parsed at all is re-sent, at most this often per turn.
 _MAX_BAD_JSON_RETRIES = 2
 
@@ -212,25 +215,33 @@ async def stream_answer(
             # Budget spent: the tool stays defined (earlier turns used it) but can't be called.
             request["tool_choice"] = {"type": "none"}
 
-        # Separate text from an earlier turn ("Let me check.") from this one's.
+        # A turn's text is held back until it reaches a second sentence. Before a
+        # search Claude often writes one line ("I'll look that up.") that would
+        # otherwise be read aloud as part of the answer; a turn that ends in a
+        # search drops it. An answer streams on once its second sentence starts,
+        # or in one piece at the end if it is a single sentence.
         separator = " " if parts else ""
-        wrote_text = False
+        held = ""
+        released = False
         response = None
         try:
             async for item in stream_message(**request):
-                if isinstance(item, str):
-                    if not wrote_text:
-                        item = separator + item
-                        wrote_text = True
+                if not isinstance(item, str):
+                    response = item
+                elif released:
                     parts.append(item)
                     yield TextDelta(item)
                 else:
-                    response = item
+                    held += item
+                    if _SECOND_SENTENCE.search(held):
+                        released = True
+                        parts.append(separator + held)
+                        yield TextDelta(separator + held)
         except ValueError:
             # Tool-call JSON the SDK couldn't parse at all; there is no tool_use id
             # to answer, so send the turn again unless text has already gone out.
             bad_json += 1
-            if wrote_text or bad_json > _MAX_BAD_JSON_RETRIES:
+            if released or bad_json > _MAX_BAD_JSON_RETRIES:
                 raise LLMError("The model sent a search it couldn't finish. Please try again.") from None
             continue
         bad_json = 0
@@ -241,11 +252,19 @@ async def stream_answer(
             raise LLMError("The model declined to answer this request.")
 
         tool_calls = [block for block in response.content if block.type == "tool_use"]
+        searching = response.stop_reason == "tool_use" and bool(tool_calls)
+        if held and not released:
+            if searching:
+                logger.info("Dropped the note before a search: %r", held)
+            else:
+                parts.append(separator + held)
+                yield TextDelta(separator + held)
+
         if response.stop_reason == "max_tokens":
             # A tool call cut off here may parse as a valid but partial query; never run it.
             logger.warning("Answer hit max_tokens=%d and was truncated", _MAX_TOKENS)
             break
-        if response.stop_reason != "tool_use" or not tool_calls:
+        if not searching:
             break
 
         messages.append({"role": "assistant", "content": response.content})

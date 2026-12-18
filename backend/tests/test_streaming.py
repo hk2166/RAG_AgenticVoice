@@ -147,11 +147,20 @@ def test_failure_before_any_text_is_a_json_error(client, loaded, llm):
 
 def test_failure_mid_stream_ends_with_an_error_event(client, loaded, llm):
     llm.answer = ANSWER
-    llm.fail_after = 3
+    llm.fail_after = 10  # two words into the second sentence, so text has gone out
     events = stream(client, tts=True)
-    assert [e["type"] for e in events][:3] == ["delta"] * 3
+    types = [e["type"] for e in events]
+    assert types[0] == "delta" and types.count("delta") >= 2  # what was written before the failure
     assert events[-1] == {"type": "error", "error": "stream broke"}
     assert not [e for e in events if e["type"] in ("sources", "done")]
+
+
+def test_failure_before_any_text_is_a_plain_error(client, loaded, llm):
+    llm.answer = ANSWER
+    llm.fail_after = 3  # still inside the first sentence, which is held back
+    res = client.post("/chat/stream", json={"message": "how does it work"}, headers=ALICE)
+    assert res.status_code == 502
+    assert res.json() == {"error": "stream broke"}
 
 
 def test_empty_message_rejected(client, loaded):

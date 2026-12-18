@@ -141,16 +141,57 @@ def test_small_talk_needs_no_search(llm):
     assert len([c for c in llm.calls if c["tools"]]) == 1
 
 
-def test_text_from_every_turn_streams_in_order(llm):
-    llm.preamble = {0: ["Let me check."]}
+def collect(question="q"):
+    async def go():
+        return [e async for e in stream_answer(question, "s1", OWNER)]
 
-    async def collect():
-        return [e async for e in stream_answer("q", "s1", OWNER)]
+    return run(go())
 
-    events = run(collect())
+
+def test_a_note_before_a_search_is_not_part_of_the_answer(llm):
+    # Read aloud, "I'll look that up." before every answer is just noise.
+    llm.preamble = {0: ["I'll look ", "that up."]}
+
+    events = collect()
     text = "".join(e.text for e in events if isinstance(e, TextDelta))
-    assert text == "Let me check. Here is the answer."
+    assert text == "Here is the answer."
     assert events[-1].text == text
+    # It isn't remembered as part of the answer either.
+    run(generate_answer("follow up", "s1", OWNER))
+    assert llm.questions()[-1]["messages"][1] == {"role": "assistant", "content": "Here is the answer."}
+
+
+def test_a_longer_note_before_a_search_is_kept(llm):
+    # Once a second sentence has started streaming it can't be taken back.
+    llm.preamble = {0: ["Good question. ", "Let me check."]}
+    text = "".join(e.text for e in collect() if isinstance(e, TextDelta))
+    assert text == "Good question. Let me check. Here is the answer."
+
+
+def test_an_answer_streams_once_its_second_sentence_starts(llm, monkeypatch):
+    llm.search_plan = []
+    llm.answer = "First sentence. Second one. Third one."
+    seen: list[str] = []
+    real = llm.stream_message
+
+    async def watched(**request):
+        async for item in real(**request):
+            seen.append("final" if not isinstance(item, str) else "text")
+            yield item
+
+    monkeypatch.setattr(generate, "stream_message", watched)
+
+    async def go():
+        events = []
+        async for event in stream_answer("q", "s1", OWNER):
+            events.append((event, len(seen)))
+        return events
+
+    events = run(go())
+    deltas = [(e.text, at) for e, at in events if isinstance(e, TextDelta)]
+    assert "".join(t for t, _ in deltas) == "First sentence. Second one. Third one."
+    # The first piece went out while the model was still writing, not after the turn ended.
+    assert deltas[0][1] < seen.index("final") + 1
 
 
 def test_unparseable_tool_json_is_sent_again(llm, monkeypatch):
