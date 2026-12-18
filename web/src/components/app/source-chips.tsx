@@ -36,6 +36,7 @@ export function SourceChips({ sources }: { sources: Source[] }) {
             <div className="flex items-center justify-between gap-3 border-b px-4 py-2.5 text-xs text-muted-foreground">
               <span className="font-medium text-foreground">
                 Passage {source.id}
+                {source.document && <span className="font-normal text-muted-foreground"> · {source.document}</span>}
                 {source.page !== undefined && <span className="font-normal text-muted-foreground"> · page {source.page}</span>}
               </span>
               <span className="tabular-nums" title="Similarity to the search query">

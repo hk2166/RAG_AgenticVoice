@@ -13,6 +13,9 @@ export class ApiError extends Error {
 }
 
 export interface DocumentInfo {
+  id: string
+  /** Nanoseconds since the epoch. Only used for ordering. */
+  created_at?: number
   /** PDF file name, for uploads. */
   filename?: string
   /** Title, for pasted text. */
@@ -22,8 +25,8 @@ export interface DocumentInfo {
   chunks?: number
 }
 
-export interface DocumentStatus extends DocumentInfo {
-  loaded: boolean
+export interface DocumentList {
+  documents: DocumentInfo[]
 }
 
 /** A passage from the document that an answer was written from. */
@@ -33,6 +36,8 @@ export interface Source {
   text: string
   /** Vector similarity to the search query, roughly 0 to 1. */
   score: number
+  /** Name of the document the passage came from. */
+  document?: string
   page?: number
 }
 
@@ -44,7 +49,31 @@ export interface ChatReply {
   audio_base64?: string
 }
 
+export interface SpeechModel {
+  id: string
+  label: string
+}
+
+export interface SpeechModels {
+  default: string
+  models: SpeechModel[]
+}
+
 const SESSION_KEY = "voice-rag.session"
+const CLIENT_KEY = "voice-rag.client"
+
+/**
+ * One id per browser. The server files documents under it, so each visitor
+ * sees only their own, across tabs and new conversations.
+ */
+export function clientId(): string {
+  let id = localStorage.getItem(CLIENT_KEY)
+  if (!id) {
+    id = crypto.randomUUID()
+    localStorage.setItem(CLIENT_KEY, id)
+  }
+  return id
+}
 
 /** One id per browser tab, so each tab keeps its own conversation memory on the server. */
 export function sessionId(): string {
@@ -65,6 +94,7 @@ export function resetSession(): string {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set("X-Session-Id", sessionId())
+  headers.set("X-Client-Id", clientId())
 
   let response: Response
   try {
@@ -93,7 +123,7 @@ function json(body: unknown): RequestInit {
 }
 
 export const api = {
-  documentStatus: () => request<DocumentStatus>("/api/document"),
+  documents: () => request<DocumentList>("/api/documents"),
 
   ingestPdf: (file: File) => {
     const form = new FormData()
@@ -104,12 +134,20 @@ export const api = {
   ingestText: (text: string, title: string) =>
     request<DocumentInfo>("/ingest/text", json({ text, title })),
 
-  chat: (message: string, speak: boolean) =>
-    request<ChatReply>("/chat", json({ message, tts: speak })),
+  removeDocument: (id: string) =>
+    request<DocumentList>(`/api/documents/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
-  transcribe: (audio: Blob) => {
+  /** `documents` limits the answer to those ids; leave it out to use every document. */
+  chat: (message: string, speak: boolean, documents?: string[]) =>
+    request<ChatReply>("/chat", json({ message, tts: speak, documents })),
+
+  speechModels: () => request<SpeechModels>("/api/stt-models"),
+
+  /** `model` picks the speech recognition model; leave it out for the server's default. */
+  transcribe: (audio: Blob, model?: string) => {
     const form = new FormData()
     form.append("audio", audio, `question.${extensionFor(audio.type)}`)
+    if (model) form.append("model", model)
     return request<{ question: string }>("/voice/text", { method: "POST", body: form })
   },
 }
