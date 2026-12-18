@@ -44,6 +44,15 @@ export interface ChatReply {
   audio_base64?: string
 }
 
+/** One line of the `/chat/stream` response. */
+export type StreamEvent =
+  | { type: "delta"; text: string }
+  /** One spoken sentence, base64 MP3. Clips arrive in order, `index` from 0. */
+  | { type: "audio"; index: number; text: string; audio_base64: string }
+  | { type: "sources"; sources: Source[] }
+  | { type: "done"; answer: string }
+  | { type: "error"; error: string }
+
 const SESSION_KEY = "voice-rag.session"
 
 /** One id per browser tab, so each tab keeps its own conversation memory on the server. */
@@ -62,26 +71,59 @@ export function resetSession(): string {
   return sessionId()
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function send(path: string, init: RequestInit): Promise<Response> {
   const headers = new Headers(init.headers)
   headers.set("X-Session-Id", sessionId())
 
   let response: Response
   try {
     response = await fetch(path, { ...init, headers })
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error
     throw new ApiError("Can't reach the server. Check that it's running.", 0)
   }
 
-  const body = await response.json().catch(() => null)
   if (!response.ok) {
+    const body = await response.json().catch(() => null)
     const message =
       body && typeof body.error === "string"
         ? body.error
         : `Request failed (${response.status}).`
     throw new ApiError(message, response.status)
   }
-  return body as T
+  return response
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await send(path, init)
+  return (await response.json().catch(() => null)) as T
+}
+
+/**
+ * Read a newline-delimited JSON body, calling `onEvent` per line as it
+ * arrives. An `error` event becomes an ApiError.
+ */
+async function readEvents(response: Response, onEvent: (event: StreamEvent) => void): Promise<void> {
+  if (!response.body) throw new ApiError("The server sent an empty answer.", response.status)
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ""
+
+  const handle = (line: string) => {
+    if (!line.trim()) return
+    const event = JSON.parse(line) as StreamEvent
+    if (event.type === "error") throw new ApiError(event.error, 502)
+    onEvent(event)
+  }
+
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += value
+    const lines = buffer.split("\n")
+    buffer = lines.pop() ?? ""
+    lines.forEach(handle)
+  }
+  handle(buffer)
 }
 
 function json(body: unknown): RequestInit {
@@ -106,6 +148,21 @@ export const api = {
 
   chat: (message: string, speak: boolean) =>
     request<ChatReply>("/chat", json({ message, tts: speak })),
+
+  /**
+   * Ask, and receive the answer as it is written: text pieces, one audio clip
+   * per sentence when `speak` is on, then the sources. Resolves when the
+   * answer is complete; rejects with AbortError if `signal` fires.
+   */
+  chatStream: async (
+    message: string,
+    speak: boolean,
+    onEvent: (event: StreamEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> => {
+    const response = await send("/chat/stream", { ...json({ message, tts: speak }), signal })
+    await readEvents(response, onEvent)
+  },
 
   transcribe: (audio: Blob) => {
     const form = new FormData()

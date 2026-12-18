@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
-import { api, base64ToBlob, resetSession, type DocumentInfo, type Source } from "@/lib/api"
+import { ApiError, api, base64ToBlob, resetSession, type DocumentInfo, type Source } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
 import { micRecorder } from "@/lib/recorder"
 
@@ -68,6 +68,16 @@ interface AppState extends Settings {
 
 const newId = () => crypto.randomUUID()
 
+/** The answer being streamed right now, so Stop or a new chat can cut it off. */
+let activeTurn: AbortController | null = null
+
+/** Stop the current answer: its stream and its speech. */
+function endTurn() {
+  activeTurn?.abort()
+  activeTurn = null
+  audioPlayer.stop()
+}
+
 function toLoaded(info: DocumentInfo, kind: SourceKind, fallbackName: string): LoadedDocument {
   return {
     name: info.filename ?? info.title ?? fallbackName,
@@ -94,7 +104,7 @@ export const useAppStore = create<AppState>()(
         if (current.status === "indexing") return false
         const previous = current.status === "ready" ? current.doc : null
 
-        audioPlayer.stop()
+        endTurn()
         set({ document: { status: "indexing", name, kind, previous }, phase: "idle" })
         try {
           const info = await run()
@@ -147,34 +157,66 @@ export const useAppStore = create<AppState>()(
           set((s) => ({ messages: [...s.messages, userMessage], phase: "thinking" }))
 
           const speak = get().speakAnswers
+          const turn = new AbortController()
+          activeTurn = turn
+          const answerId = newId()
+          let answered = false
+          let finished = false
+          const patchAnswer = (patch: (m: ChatMessage) => Partial<ChatMessage>) =>
+            set((s) => ({ messages: s.messages.map((m) => (m.id === answerId ? { ...m, ...patch(m) } : m)) }))
+
           try {
-            const reply = await api.chat(text, speak)
-            set((s) => ({
-              messages: [
-                ...s.messages,
-                {
-                  id: newId(),
-                  role: "assistant",
-                  text: reply.answer,
-                  createdAt: Date.now(),
-                  via,
-                  sources: reply.sources ?? [],
-                },
-              ],
-            }))
-            if (speak && reply.audio_base64 && get().phase === "thinking") {
-              set({ phase: "speaking" })
-              await audioPlayer.play(base64ToBlob(reply.audio_base64, "audio/mpeg")).catch(() => {
-                toast.error("Couldn't play the spoken answer.")
-              })
-            }
+            await api.chatStream(
+              text,
+              speak,
+              (event) => {
+                if (turn.signal.aborted) return
+                switch (event.type) {
+                  case "delta":
+                    if (!answered) {
+                      answered = true
+                      const answer: ChatMessage = {
+                        id: answerId,
+                        role: "assistant",
+                        text: event.text,
+                        createdAt: Date.now(),
+                        via,
+                      }
+                      set((s) => ({ messages: [...s.messages, answer] }))
+                    } else {
+                      patchAnswer((m) => ({ text: m.text + event.text }))
+                    }
+                    break
+                  case "audio":
+                    // Speech starts with the first sentence, while the rest is still being written.
+                    if (get().phase === "thinking") set({ phase: "speaking" })
+                    audioPlayer.enqueue(base64ToBlob(event.audio_base64, "audio/mpeg"))
+                    break
+                  case "sources":
+                    patchAnswer(() => ({ sources: event.sources }))
+                    break
+                  case "done":
+                    finished = true
+                    patchAnswer(() => ({ text: event.answer }))
+                    break
+                }
+              },
+              turn.signal,
+            )
+            if (!finished) throw new ApiError("The answer was cut off. Please try again.", 0)
+            if (speak) await audioPlayer.whenIdle()
           } catch (error) {
+            // Stopped on purpose (Stop, Esc, the mic, a new chat): keep what arrived.
+            if (turn.signal.aborted) return
             const message = errorMessage(error)
             set((s) => ({
-              messages: s.messages.map((m) => (m.id === userMessage.id ? { ...m, error: message } : m)),
+              messages: s.messages
+                .filter((m) => m.id !== answerId)
+                .map((m) => (m.id === userMessage.id ? { ...m, error: message } : m)),
             }))
             toast.error(message)
           } finally {
+            if (activeTurn === turn) activeTurn = null
             const now = get().phase
             if (now === "thinking" || now === "speaking") set({ phase: "idle" })
           }
@@ -236,12 +278,12 @@ export const useAppStore = create<AppState>()(
         },
 
         stopSpeaking() {
-          audioPlayer.stop()
+          endTurn()
           if (get().phase === "speaking") set({ phase: "idle" })
         },
 
         newConversation() {
-          audioPlayer.stop()
+          endTurn()
           resetSession()
           set({ messages: [], phase: "idle" })
         },
