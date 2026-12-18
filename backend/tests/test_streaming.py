@@ -156,3 +156,20 @@ def test_failure_mid_stream_ends_with_an_error_event(client, loaded, llm):
 
 def test_empty_message_rejected(client, loaded):
     assert client.post("/chat/stream", json={"message": "  "}).status_code == 400
+
+
+def test_stream_answers_only_from_the_callers_documents(client, llm):
+    mine = {"X-Client-Id": "client-mine-0001"}
+    theirs = {"X-Client-Id": "client-theirs-01"}
+    doc = client.post("/ingest/text", json={"text": DOC, "title": "Projects"}, headers=mine).json()
+
+    res = client.post("/chat/stream", json={"message": "hi"}, headers=theirs)
+    assert res.status_code == 409
+
+    switched_off = client.post("/chat/stream", json={"message": "hi", "documents": []}, headers=mine)
+    assert switched_off.status_code == 409
+
+    res = client.post("/chat/stream", json={"message": "hi", "documents": [doc["id"]]}, headers=mine)
+    assert res.status_code == 200
+    sources = [e for e in map(json.loads, res.text.splitlines()) if e["type"] == "sources"][0]["sources"]
+    assert {s["document"] for s in sources} == {"Projects"}

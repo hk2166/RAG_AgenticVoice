@@ -34,7 +34,9 @@ _FINISHED = object()
 async def answer_events(
     question: str,
     session_id: str,
+    owner: str,
     *,
+    doc_ids: list[str] | None = None,
     speak: bool,
     voice: str | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
@@ -57,7 +59,7 @@ async def answer_events(
     async def write() -> str:
         splitter = SentenceSplitter()
         try:
-            async for event in stream_answer(question, session_id):
+            async for event in stream_answer(question, session_id, owner, doc_ids):
                 if isinstance(event, TextDelta):
                     await events.put({"type": "delta", "text": event.text})
                     if speak:
