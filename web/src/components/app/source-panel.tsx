@@ -336,7 +336,10 @@ function TextForm({ onIndexed }: { onIndexed: () => void }) {
 function Preferences() {
   const speakAnswers = useAppStore((s) => s.speakAnswers)
   const setSpeakAnswers = useAppStore((s) => s.setSpeakAnswers)
+  const handsFree = useAppStore((s) => s.handsFree)
+  const setHandsFree = useAppStore((s) => s.setHandsFree)
   const id = useId()
+  const handsFreeId = useId()
 
   return (
     <section aria-labelledby="prefs-heading" className="space-y-3">
@@ -349,6 +352,16 @@ function Preferences() {
           <p className="text-xs text-muted-foreground">Read each answer aloud as it arrives.</p>
         </div>
         <Switch id={id} checked={speakAnswers} onCheckedChange={setSpeakAnswers} />
+      </div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-0.5">
+          <Label htmlFor={handsFreeId}>Hands-free</Label>
+          <p className="text-xs text-muted-foreground">
+            Just talk: it sends when you pause, you can talk over answers, and it listens again after each one.
+            Esc ends it.
+          </p>
+        </div>
+        <Switch id={handsFreeId} checked={handsFree} onCheckedChange={(value) => void setHandsFree(value)} />
       </div>
       <SpeechModelPicker />
     </section>

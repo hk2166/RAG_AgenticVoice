@@ -46,6 +46,8 @@ export interface ChatMessage {
 
 interface Settings {
   speakAnswers: boolean
+  /** Hands-free conversation: send when the user stops talking, let them talk over answers, and listen again after each one. */
+  handsFree: boolean
   /** Ids of documents the user switched off; answers draw on all the others. */
   excluded: string[]
   /** Speech recognition model chosen in Preferences; null uses the server's default. */
@@ -76,8 +78,15 @@ interface AppState extends Settings {
   cancelListening(): void
   submitRecording(audio: Blob): Promise<void>
   stopSpeaking(): void
+  /** Hands-free: the user started talking over the answer, so stop it and listen. */
+  bargeIn(): void
+  /** Hands-free: nobody spoke for a long while, so drop what was recorded and keep listening. */
+  restartListening(): Promise<void>
   newConversation(): void
   setSpeakAnswers(value: boolean): void
+  setHandsFree(value: boolean): Promise<void>
+  /** Leave hands-free mode and stop anything it was doing: listening or speaking. */
+  endHandsFree(): void
   /** Models the server offers for speech recognition, default first. Empty until loaded. */
   speechModels: SpeechModel[]
   defaultSpeechModel: string | null
@@ -137,11 +146,18 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong."
 }
 
+/** The microphone request was dropped because voice was turned off meanwhile: nothing to report. */
+const isAbort = (error: unknown) => error instanceof DOMException && error.name === "AbortError"
+
 let loading: Promise<void> | null = null
 
 export const useAppStore = create<AppState>()(
   persist(
     (set, get) => {
+      /** True while the microphone is being started, so overlapping calls don't open it twice. */
+      let starting = false
+      const onLimit = () => void get().stopListening()
+
       async function index(source: SavedSource): Promise<boolean> {
         if (get().indexing) return false
         const { kind, name } = source
@@ -208,6 +224,7 @@ export const useAppStore = create<AppState>()(
         phase: "idle",
         messages: [],
         speakAnswers: true,
+        handsFree: false,
         excluded: [],
         sttModel: null,
         speechModels: [],
@@ -344,14 +361,24 @@ export const useAppStore = create<AppState>()(
         },
 
         async startListening() {
-          if (!selectCanAsk(get()) || get().phase !== "idle") return
+          if (!selectCanAsk(get()) || get().phase !== "idle" || starting) return
           audioPlayer.stop()
+          starting = true
           try {
-            await micRecorder.start(() => void get().stopListening())
+            // Hands-free keeps the microphone open between turns, to hear the user over answers.
+            if (get().handsFree) await micRecorder.hold()
+            await micRecorder.start(onLimit)
           } catch (error) {
+            if (isAbort(error)) return
             toast.error(errorMessage(error))
+            // Without a microphone there is nothing hands-free can do.
+            if (get().handsFree) void get().setHandsFree(false)
             return
+          } finally {
+            starting = false
           }
+          // Something else began while the microphone was starting, such as a typed question.
+          if (get().phase !== "idle") return micRecorder.cancel()
           set({ phase: "listening" })
         },
 
@@ -360,6 +387,7 @@ export const useAppStore = create<AppState>()(
           const audio = await micRecorder.stop()
           if (!audio) {
             set({ phase: "idle" })
+            if (get().handsFree) return get().startListening()
             toast("Didn't catch that. Tap the mic, ask your question, then tap again to send.")
             return
           }
@@ -387,6 +415,23 @@ export const useAppStore = create<AppState>()(
         stopSpeaking() {
           endTurn()
           if (get().phase === "speaking") set({ phase: "idle" })
+        },
+
+        bargeIn() {
+          if (!get().handsFree || get().phase !== "speaking") return
+          // Going idle after speaking makes hands-free listen again; see the subscription below.
+          get().stopSpeaking()
+        },
+
+        async restartListening() {
+          if (get().phase !== "listening") return
+          micRecorder.cancel()
+          try {
+            await micRecorder.start(onLimit)
+          } catch (error) {
+            if (get().phase === "listening") set({ phase: "idle" })
+            if (!isAbort(error)) toast.error(errorMessage(error))
+          }
         },
 
         newConversation() {
@@ -418,6 +463,24 @@ export const useAppStore = create<AppState>()(
           if (!value) get().stopSpeaking()
           set({ speakAnswers: value })
         },
+
+        async setHandsFree(value) {
+          if (value === get().handsFree) return
+          set({ handsFree: value })
+          if (!value) {
+            micRecorder.close()
+            if (get().phase === "listening") set({ phase: "idle" })
+            return
+          }
+          if (get().phase === "idle") return get().startListening()
+          // Mid-turn: open the microphone now, so the user can already talk over this answer.
+          await micRecorder.hold().catch(() => undefined)
+        },
+
+        endHandsFree() {
+          void get().setHandsFree(false)
+          get().stopSpeaking()
+        },
       }
     },
     {
@@ -425,12 +488,26 @@ export const useAppStore = create<AppState>()(
       // Only preferences survive a reload; the conversation lives on the server per tab.
       partialize: (state): Settings => ({
         speakAnswers: state.speakAnswers,
+        handsFree: state.handsFree,
         excluded: state.excluded,
         sttModel: state.sttModel,
       }),
     },
   ),
 )
+
+// Hands-free keeps the conversation going: when an answer is done (spoken,
+// interrupted, or failed), listen for the next question.
+useAppStore.subscribe((state, prev) => {
+  if (state.phase !== "idle" || prev.phase === "idle") return
+  // Leaving "listening" any other way than by sending (indexing a new document,
+  // say) must not leave the microphone recording in the background.
+  if (prev.phase === "listening") {
+    if (micRecorder.recording) micRecorder.cancel()
+    return
+  }
+  if (state.handsFree) void state.startListening()
+})
 
 /** True while anything is in flight that should block starting a new turn. */
 export const selectBusy = (s: AppState) => s.phase !== "idle"

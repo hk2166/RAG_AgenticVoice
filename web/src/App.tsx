@@ -5,6 +5,7 @@ import { ErrorBoundary } from "@/components/app/error-boundary"
 import { MicButton } from "@/components/app/mic-button"
 import { SourcePanel } from "@/components/app/source-panel"
 import { TopBar } from "@/components/app/top-bar"
+import { useHandsFree } from "@/hooks/use-hands-free"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { useAppStore } from "@/store/app-store"
 
@@ -22,9 +23,10 @@ function isInteractive(target: EventTarget | null): boolean {
 function useVoiceShortcuts() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      const { phase, toggleVoice, cancelListening, stopSpeaking } = useAppStore.getState()
+      const { phase, handsFree, toggleVoice, cancelListening, stopSpeaking, endHandsFree } = useAppStore.getState()
       if (event.key === "Escape") {
-        if (phase === "listening") cancelListening()
+        if (handsFree) endHandsFree()
+        else if (phase === "listening") cancelListening()
         else if (phase === "speaking") stopSpeaking()
         return
       }
@@ -46,7 +48,14 @@ function useVoiceShortcuts() {
 export default function App() {
   const loadDocuments = useAppStore((s) => s.loadDocuments)
   const loadSpeechModels = useAppStore((s) => s.loadSpeechModels)
-  const voiceActive = useAppStore((s) => s.phase === "listening" || s.phase === "speaking" || s.phase === "transcribing")
+  // In hands-free mode the card stays up through the whole turn, so it doesn't flicker between steps.
+  const voiceActive = useAppStore(
+    (s) =>
+      s.phase === "listening" ||
+      s.phase === "speaking" ||
+      s.phase === "transcribing" ||
+      (s.handsFree && s.phase === "thinking"),
+  )
   const wide = useMediaQuery("(min-width: 80rem)")
 
   useEffect(() => {
@@ -54,6 +63,7 @@ export default function App() {
     void loadSpeechModels()
   }, [loadDocuments, loadSpeechModels])
   useVoiceShortcuts()
+  useHandsFree()
 
   return (
     <div className="flex h-dvh overflow-hidden bg-background">

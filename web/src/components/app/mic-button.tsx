@@ -10,11 +10,12 @@ export function MicButton({ size = "default", className }: { size?: "default" | 
   const phase = useAppStore((s) => s.phase)
   const ready = useAppStore(selectCanAsk)
   const toggleVoice = useAppStore((s) => s.toggleVoice)
+  const handsFree = useAppStore((s) => s.handsFree)
 
   const working = phase === "transcribing" || phase === "thinking"
   const listening = phase === "listening"
   const Icon = listening ? Square : phase === "speaking" ? AudioLines : working ? LoaderCircle : Mic
-  const label = micLabel(phase)
+  const label = micLabel(phase, handsFree)
 
   return (
     <Tooltip>
@@ -30,6 +31,8 @@ export function MicButton({ size = "default", className }: { size?: "default" | 
             "relative shrink-0 rounded-xl active:scale-95",
             size === "lg" ? "size-16 rounded-full [&_svg:not([class*='size-'])]:size-6" : "size-10",
             listening && "bg-listening text-white hover:bg-listening/90 dark:bg-listening",
+            // A ring marks hands-free mode, whatever the phase.
+            handsFree && ready && "ring-2 ring-listening/70",
             className,
           )}
         >
@@ -42,6 +45,7 @@ export function MicButton({ size = "default", className }: { size?: "default" | 
       <TooltipContent>
         {ready ? label : "Add a document first"}
         {ready && phase === "idle" && <span className="ml-1.5 opacity-60">Space</span>}
+        {ready && handsFree && phase !== "idle" && <span className="ml-1.5 opacity-60">Esc ends hands-free</span>}
       </TooltipContent>
     </Tooltip>
   )

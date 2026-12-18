@@ -27,8 +27,18 @@ const ORB_COLORS: [string, string] = ["#CADCFC", "#A0B9D1"]
 // Start fetching the orb's texture as soon as this chunk loads.
 useTexture.preload("/textures/perlin-noise.png")
 
-function headline(phase: Phase, ready: boolean): { title: string; hint: string } {
+function headline(phase: Phase, ready: boolean, handsFree: boolean): { title: string; hint: string } {
   if (!ready) return { title: "Voice is ready when you are", hint: "Add a document, then ask out loud." }
+  if (handsFree) {
+    switch (phase) {
+      case "listening":
+        return { title: "Listening…", hint: "Just talk. It sends when you pause." }
+      case "speaking":
+        return { title: "Speaking", hint: "Talk any time to interrupt." }
+      case "idle":
+        return { title: "Hands-free is on", hint: "Tap the mic or press Space to start talking." }
+    }
+  }
   switch (phase) {
     case "listening":
       return { title: "Listening…", hint: "Tap again to send. Esc cancels." }
@@ -69,9 +79,11 @@ function VoiceOrb({ className }: { className: string }) {
 export function VoiceStage() {
   const phase = useAppStore((s) => s.phase)
   const ready = useAppStore(selectCanAsk)
+  const handsFree = useAppStore((s) => s.handsFree)
+  const endHandsFree = useAppStore((s) => s.endHandsFree)
   const lastSpoken = useAppStore((s) => s.messages.findLast((m) => m.role === "user" && m.via === "voice"))
   const reducedMotion = useReducedMotion()
-  const { title, hint } = headline(phase, ready)
+  const { title, hint } = headline(phase, ready, handsFree)
 
   // The grid is decoration: let the orb set up first, then add it.
   const [showGrid, setShowGrid] = useState(false)
@@ -101,7 +113,10 @@ export function VoiceStage() {
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-neutral-950/80 via-neutral-950/20 to-neutral-950/95" />
 
       <div className="pointer-events-none relative flex h-full flex-col px-6 py-5">
-        <p className="text-xs font-medium tracking-wide text-neutral-400 uppercase">Voice</p>
+        <div className="flex h-7 items-center justify-between gap-3">
+          <p className="text-xs font-medium tracking-wide text-neutral-400 uppercase">Voice</p>
+          {handsFree && <HandsFreePill onEnd={endHandsFree} />}
+        </div>
 
         <div className="grid flex-1 place-items-center">
           <VoiceOrb className="size-60 drop-shadow-[0_20px_60px_rgba(124,156,255,0.25)]" />
@@ -124,14 +139,40 @@ export function VoiceStage() {
   )
 }
 
+/** Shows that hands-free mode is on, and ends it. */
+function HandsFreePill({ onEnd }: { onEnd: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onEnd}
+      aria-label="End hands-free mode"
+      className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 py-1 pr-2 pl-2.5 text-xs font-medium text-neutral-100 backdrop-blur-md transition-colors hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"
+    >
+      <span className="size-1.5 animate-pulse rounded-full bg-listening" aria-hidden />
+      Hands-free
+      <span className="text-neutral-400">· Esc to end</span>
+      <X className="size-3.5 text-neutral-400" aria-hidden />
+    </button>
+  )
+}
+
 /** On narrower screens: a small card above the composer while voice is active. */
 export function VoiceCard() {
   const phase = useAppStore((s) => s.phase)
+  const handsFree = useAppStore((s) => s.handsFree)
   const cancelListening = useAppStore((s) => s.cancelListening)
   const stopSpeaking = useAppStore((s) => s.stopSpeaking)
-  const { title, hint } = headline(phase, true)
+  const endHandsFree = useAppStore((s) => s.endHandsFree)
+  const { title, hint } = headline(phase, true, handsFree)
 
-  const dismiss = phase === "listening" ? cancelListening : phase === "speaking" ? stopSpeaking : null
+  const dismiss = handsFree
+    ? endHandsFree
+    : phase === "listening"
+      ? cancelListening
+      : phase === "speaking"
+        ? stopSpeaking
+        : null
+  const dismissLabel = handsFree ? "End hands-free mode" : phase === "listening" ? "Cancel recording" : "Stop speaking"
 
   return (
     <div
@@ -140,7 +181,10 @@ export function VoiceCard() {
     >
       <VoiceOrb className="size-14 shrink-0" />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium">{title}</p>
+        <p className="text-sm font-medium">
+          {title}
+          {handsFree && <span className="ml-2 text-xs font-normal text-listening">Hands-free</span>}
+        </p>
         <p className="truncate text-xs text-neutral-400">{hint}</p>
       </div>
       {dismiss && (
@@ -149,7 +193,7 @@ export function VoiceCard() {
           size="icon-sm"
           className="text-neutral-300 hover:bg-white/10 hover:text-white"
           onClick={dismiss}
-          aria-label={phase === "listening" ? "Cancel recording" : "Stop speaking"}
+          aria-label={dismissLabel}
         >
           <X aria-hidden />
         </Button>

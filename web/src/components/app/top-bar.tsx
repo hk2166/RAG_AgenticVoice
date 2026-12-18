@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Menu, SquarePen } from "lucide-react"
+import { Menu, SquarePen, X } from "lucide-react"
 
 import { SourcePanel } from "@/components/app/source-panel"
 import { statusLine } from "@/components/app/phase"
@@ -20,9 +20,11 @@ export function TopBar() {
   const hasMessages = useAppStore((s) => s.messages.length > 0)
   const busy = useAppStore(selectBusy)
   const newConversation = useAppStore((s) => s.newConversation)
+  const handsFree = useAppStore((s) => s.handsFree)
+  const endHandsFree = useAppStore((s) => s.endHandsFree)
   const [sourcesOpen, setSourcesOpen] = useState(false)
 
-  const status = statusLine({ checking, total, active: active.length, indexing }, phase)
+  const status = statusLine({ checking, total, active: active.length, indexing }, phase, handsFree)
   const pulsing = phase !== "idle" || indexing !== null
   const title = total > 0 && active.length === 0 ? "All documents switched off" : describeLibrary(active)
 
@@ -50,6 +52,27 @@ export function TopBar() {
           {status.label}
         </p>
       </div>
+
+      {handsFree && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={endHandsFree}
+              aria-label="End hands-free mode"
+              className="gap-1.5 rounded-full border-listening/40 text-listening hover:text-listening"
+            >
+              <span className="size-1.5 animate-pulse rounded-full bg-listening" aria-hidden />
+              Hands-free
+              <X className="opacity-70" aria-hidden />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            End hands-free mode <span className="ml-1.5 opacity-60">Esc</span>
+          </TooltipContent>
+        </Tooltip>
+      )}
 
       <Tooltip>
         <TooltipTrigger asChild>
