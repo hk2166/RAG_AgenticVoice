@@ -34,6 +34,11 @@ def _env_int(name: str, default: int) -> int:
         raise ValueError(f"Environment variable {name} must be an integer, got {value!r}") from exc
 
 
+def _optional_path(value: str) -> Path | None:
+    """An empty value (``DATA_DIR=``) turns the feature off."""
+    return Path(value).expanduser().resolve() if value.strip() else None
+
+
 @dataclass(frozen=True)
 class Settings:
     # ── Credentials ──────────────────────────────────────────
@@ -62,9 +67,12 @@ class Settings:
     max_upload_mb: int
     max_audio_mb: int
     max_sessions: int
+    max_loaded_documents: int  # document indexes kept in memory; the rest wait on disk
+    document_ttl_days: int  # documents unused this long are deleted (0 keeps them forever)
 
     # ── Paths ────────────────────────────────────────────────
     frontend_dir: Path
+    data_dir: Path | None  # where uploaded documents are saved; None keeps them in memory only
 
 
 def load_settings() -> Settings:
@@ -86,7 +94,10 @@ def load_settings() -> Settings:
         max_upload_mb=_env_int("MAX_UPLOAD_MB", 20),
         max_audio_mb=_env_int("MAX_AUDIO_MB", 10),
         max_sessions=_env_int("MAX_SESSIONS", 500),
+        max_loaded_documents=_env_int("MAX_LOADED_DOCUMENTS", 20),
+        document_ttl_days=_env_int("DOCUMENT_TTL_DAYS", 14),
         frontend_dir=Path(_env_str("FRONTEND_DIR", str(_REPO_DIR / "web" / "dist"))),
+        data_dir=_optional_path(os.getenv("DATA_DIR", str(_BACKEND_DIR / "data"))),
     )
     if settings.chunk_overlap >= settings.chunk_size:
         raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")

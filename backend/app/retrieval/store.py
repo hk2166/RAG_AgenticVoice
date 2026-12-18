@@ -1,9 +1,9 @@
 """
-In-memory vector store for the currently loaded document.
+In-memory vector index for one document.
 
-The app deliberately forgets the document on restart (users pick a data
-source every session), so there is no on-disk index. Swapping documents is
-atomic: a search sees either the old document or the new one, never a mix.
+``app.retrieval.library`` keeps one of these per owner and handles disk.
+Swapping the contents is atomic: a search sees either the old document or the
+new one, never a mix.
 """
 
 from __future__ import annotations
@@ -79,5 +79,3 @@ class DocumentStore:
             if i != -1
         ]
 
-
-store = DocumentStore()

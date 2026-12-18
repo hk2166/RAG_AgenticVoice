@@ -8,6 +8,7 @@ import { persist } from "zustand/middleware"
 import { api, base64ToBlob, resetSession, type DocumentInfo } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
 import { micRecorder } from "@/lib/recorder"
+import { sourceCache, type SavedSource } from "@/lib/source-cache"
 
 export type SourceKind = "pdf" | "text"
 
@@ -23,7 +24,14 @@ export interface LoadedDocument {
 export type DocumentState =
   | { status: "checking" }
   | { status: "empty" }
-  | { status: "indexing"; name: string; kind: SourceKind; previous: LoadedDocument | null }
+  | {
+      status: "indexing"
+      name: string
+      kind: SourceKind
+      previous: LoadedDocument | null
+      /** Indexing again from this browser's copy, because the server lost it. */
+      restoring?: boolean
+    }
   | { status: "ready"; doc: LoadedDocument }
 
 /** What the assistant is doing right now. */
@@ -51,6 +59,7 @@ interface AppState extends Settings {
   loadDocumentStatus(): Promise<void>
   indexPdf(file: File): Promise<boolean>
   indexText(text: string, title: string): Promise<boolean>
+  removeDocument(): Promise<void>
   ask(question: string, via?: ChatMessage["via"]): Promise<void>
   retry(messageId: string): Promise<void>
   /** The one voice control: start listening, send what was said, or interrupt speech. */
@@ -76,6 +85,12 @@ function toLoaded(info: DocumentInfo, kind: SourceKind, fallbackName: string): L
   }
 }
 
+function ingest(source: SavedSource): Promise<DocumentInfo> {
+  return source.kind === "pdf"
+    ? api.ingestPdf(new File([source.file], source.name, { type: "application/pdf" }))
+    : api.ingestText(source.text, source.name)
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong."
 }
@@ -83,22 +98,20 @@ function errorMessage(error: unknown): string {
 export const useAppStore = create<AppState>()(
   persist(
     (set, get) => {
-      async function index(
-        kind: SourceKind,
-        name: string,
-        run: () => Promise<DocumentInfo>,
-      ): Promise<boolean> {
+      async function index(source: SavedSource): Promise<boolean> {
         const current = get().document
         if (current.status === "indexing") return false
         const previous = current.status === "ready" ? current.doc : null
+        const { kind, name } = source
 
         audioPlayer.stop()
         set({ document: { status: "indexing", name, kind, previous }, phase: "idle" })
         try {
-          const info = await run()
+          const info = await ingest(source)
           // The server forgets the old conversation when the document changes; so do we.
           set({ document: { status: "ready", doc: toLoaded(info, kind, name) }, messages: [] })
           toast.success(`${name} is ready`)
+          void sourceCache.save(source)
           return true
         } catch (error) {
           set({ document: previous ? { status: "ready", doc: previous } : { status: "empty" } })
@@ -117,22 +130,56 @@ export const useAppStore = create<AppState>()(
           try {
             const status = await api.documentStatus()
             if (get().document.status !== "checking") return
+            if (status.loaded) {
+              set({
+                document: {
+                  status: "ready",
+                  doc: toLoaded(status, status.filename ? "pdf" : "text", "Document"),
+                },
+              })
+              return
+            }
+
+            // The server has nothing for us. If this browser kept the source, index it again.
+            const saved = await sourceCache.load()
+            if (get().document.status !== "checking") return
+            if (!saved) {
+              set({ document: { status: "empty" } })
+              return
+            }
             set({
-              document: status.loaded
-                ? { status: "ready", doc: toLoaded(status, status.filename ? "pdf" : "text", "Document") }
-                : { status: "empty" },
+              document: { status: "indexing", name: saved.name, kind: saved.kind, previous: null, restoring: true },
             })
+            try {
+              const info = await ingest(saved)
+              set({ document: { status: "ready", doc: toLoaded(info, saved.kind, saved.name) } })
+            } catch (error) {
+              set({ document: { status: "empty" } })
+              toast.error(`Couldn't restore ${saved.name}: ${errorMessage(error)}`)
+            }
           } catch (error) {
             if (get().document.status === "checking") set({ document: { status: "empty" } })
             toast.error(errorMessage(error))
           }
         },
 
-        indexPdf: (file) => index("pdf", file.name, () => api.ingestPdf(file)),
+        indexPdf: (file) => index({ kind: "pdf", name: file.name, file }),
 
-        indexText: (text, title) => {
-          const name = title.trim() || "Pasted text"
-          return index("text", name, () => api.ingestText(text, name))
+        indexText: (text, title) => index({ kind: "text", name: title.trim() || "Pasted text", text }),
+
+        async removeDocument() {
+          const { document } = get()
+          if (document.status !== "ready") return
+          audioPlayer.stop()
+          try {
+            await api.removeDocument()
+          } catch (error) {
+            toast.error(errorMessage(error))
+            return
+          }
+          void sourceCache.clear()
+          set({ document: { status: "empty" }, messages: [], phase: "idle" })
+          toast.success(`Removed ${document.doc.name}`)
         },
 
         async ask(question, via = "text") {

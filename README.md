@@ -53,7 +53,8 @@ flowchart TD
 Design notes:
 
 - **Conversation memory is per browser tab.** The page sends a random `X-Session-Id`. Each session keeps its last 3 question/answer pairs, so visitors never see each other's history.
-- **The document is shared and in memory.** It is cleared on restart, and uploading a new one replaces it for everyone and resets all conversation history.
+- **Documents belong to one browser.** The page also sends an `X-Client-Id` kept in localStorage, and the server files documents under it, so one visitor's upload never replaces another's. Documents are saved under `DATA_DIR` and survive a restart.
+- **Hosts that wipe their disk are covered too.** The page keeps a copy of the source in IndexedDB. If the server reports nothing loaded (Render's free plan, for example, loses its disk when it sleeps), the page indexes that copy again without asking.
 - **Reranking trims context.** FAISS returns 12 candidates; Claude keeps the 5 most relevant, so the answer prompt stays short and on topic.
 - **Every failure has a readable message.** API errors come back as `{"error": "..."}` and the UI shows them as toasts.
 
@@ -69,7 +70,8 @@ backend/
 │   ├── embeddings.py              # fastembed wrapper (batch + query embedding)
 │   ├── ingestion/ingest.py        # PDF/text → chunks → vectors → store
 │   ├── retrieval/
-│   │   ├── store.py               # In-memory FAISS document store
+│   │   ├── library.py             # Per-browser documents on disk, cached in memory
+│   │   ├── store.py               # FAISS index for one document
 │   │   └── retrieve.py            # rewrite → vector search → rerank
 │   ├── improved_query/query_rewrite.py
 │   ├── query_ranker/rerank.py
@@ -160,6 +162,9 @@ Every setting can be overridden with an environment variable or a line in `backe
 | `HISTORY_TURNS`     | `3`                  | Question/answer pairs remembered per session                |
 | `MAX_UPLOAD_MB`     | `20`                 | PDF size limit                                              |
 | `MAX_AUDIO_MB`      | `10`                 | Recording size limit                                        |
+| `DATA_DIR`          | `backend/data`       | Where each browser's documents are saved; empty keeps them in memory only |
+| `DOCUMENT_TTL_DAYS` | `14`                 | Documents nobody has used for this long are deleted         |
+| `MAX_LOADED_DOCUMENTS` | `20`              | Document indexes kept in memory; the rest reload from disk  |
 
 Setting `LLM_FAST_MODEL` to a smaller, faster Claude model is the easiest way to cut response time, since rewrite and rerank run before every answer.
 
@@ -169,7 +174,7 @@ Setting `LLM_FAST_MODEL` to a smaller, faster Claude model is the easiest way to
 
 All errors return JSON: `{"error": "human-readable message"}`.
 
-Send an `X-Session-Id` header (8 to 64 letters, digits, `-` or `_`) to keep a separate conversation. Requests without one share a default session.
+Send an `X-Session-Id` header (8 to 64 letters, digits, `-` or `_`) to keep a separate conversation, and an `X-Client-Id` header in the same format to keep your own documents. Requests without them share a default session and a default document.
 
 ### POST `/chat`
 

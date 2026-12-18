@@ -3,11 +3,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { ApiError, api } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
 import { micRecorder } from "@/lib/recorder"
+import { sourceCache } from "@/lib/source-cache"
 import { selectBusy, useAppStore } from "./app-store"
 
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 vi.mock("@/lib/recorder", () => ({
   micRecorder: { start: vi.fn(() => Promise.resolve()), stop: vi.fn(), cancel: vi.fn(), volume: () => 0 },
+}))
+vi.mock("@/lib/source-cache", () => ({
+  sourceCache: { save: vi.fn(() => Promise.resolve()), load: vi.fn(() => Promise.resolve(null)), clear: vi.fn() },
 }))
 vi.mock("@/lib/audio-player", () => ({
   audioPlayer: { play: vi.fn(() => Promise.resolve()), stop: vi.fn(), volume: () => 0 },
@@ -19,6 +23,9 @@ const ready = { status: "ready", doc: { name: "notes.pdf", kind: "pdf" } } as co
 beforeEach(() => {
   vi.restoreAllMocks()
   vi.mocked(audioPlayer.play).mockClear()
+  vi.mocked(sourceCache.save).mockClear()
+  vi.mocked(sourceCache.clear).mockClear()
+  vi.mocked(sourceCache.load).mockResolvedValue(null)
   sessionStorage.clear()
   useAppStore.setState({ ...initial, document: { status: "empty" }, messages: [], phase: "idle" })
 })
@@ -64,6 +71,57 @@ describe("documents", () => {
       status: "ready",
       doc: { name: "a.pdf", kind: "pdf", pages: 4 },
     })
+  })
+
+  it("keeps a copy of the source after indexing", async () => {
+    vi.spyOn(api, "ingestText").mockResolvedValue({ title: "Notes", chunks: 1 })
+    await useAppStore.getState().indexText("y".repeat(60), "Notes")
+    expect(sourceCache.save).toHaveBeenCalledWith({ kind: "text", name: "Notes", text: "y".repeat(60) })
+  })
+
+  it("restores from this browser's copy when the server lost the document", async () => {
+    useAppStore.setState({ document: { status: "checking" } })
+    vi.spyOn(api, "documentStatus").mockResolvedValue({ loaded: false })
+    vi.mocked(sourceCache.load).mockResolvedValue({ kind: "text", name: "Notes", text: "z".repeat(60) })
+    let finish!: (info: { title: string }) => void
+    const ingest = vi.spyOn(api, "ingestText").mockReturnValue(new Promise((r) => (finish = r)))
+
+    const pending = useAppStore.getState().loadDocumentStatus()
+    await vi.waitFor(() =>
+      expect(useAppStore.getState().document).toMatchObject({ status: "indexing", restoring: true }),
+    )
+    finish({ title: "Notes" })
+    await pending
+
+    expect(ingest).toHaveBeenCalledWith("z".repeat(60), "Notes")
+    expect(useAppStore.getState().document).toMatchObject({ status: "ready", doc: { name: "Notes" } })
+  })
+
+  it("starts empty when there is nothing to restore, or restoring fails", async () => {
+    useAppStore.setState({ document: { status: "checking" } })
+    vi.spyOn(api, "documentStatus").mockResolvedValue({ loaded: false })
+    await useAppStore.getState().loadDocumentStatus()
+    expect(useAppStore.getState().document).toEqual({ status: "empty" })
+
+    useAppStore.setState({ document: { status: "checking" } })
+    vi.mocked(sourceCache.load).mockResolvedValue({ kind: "text", name: "Notes", text: "z".repeat(60) })
+    vi.spyOn(api, "ingestText").mockRejectedValue(new ApiError("Server busy", 503))
+    await useAppStore.getState().loadDocumentStatus()
+    expect(useAppStore.getState().document).toEqual({ status: "empty" })
+  })
+
+  it("removes the document, its copy and the conversation", async () => {
+    useAppStore.setState({
+      document: ready,
+      messages: [{ id: "m", role: "user", text: "hi", createdAt: 0, via: "text" }],
+    })
+    vi.spyOn(api, "removeDocument").mockResolvedValue({ loaded: false })
+
+    await useAppStore.getState().removeDocument()
+
+    expect(useAppStore.getState().document).toEqual({ status: "empty" })
+    expect(useAppStore.getState().messages).toEqual([])
+    expect(sourceCache.clear).toHaveBeenCalled()
   })
 })
 

@@ -14,7 +14,7 @@ import pytest
 from app.embeddings import EMBEDDING_DIM
 from app.llm import generate
 from app.llm.client import LLMError
-from app.retrieval.store import store
+from app.retrieval.library import library
 
 
 def fake_embed_one(text: str) -> np.ndarray:
@@ -49,7 +49,7 @@ class FakeLLM:
 
 
 @pytest.fixture(autouse=True)
-def offline(monkeypatch):
+def offline(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "app.ingestion.ingest.embed_texts",
         lambda texts: np.stack([fake_embed_one(t) for t in texts]),
@@ -65,10 +65,10 @@ def offline(monkeypatch):
 
     monkeypatch.setattr("app.routes.voice.text_to_speech", fake_tts)
 
-    store.clear()
+    library.reset(root=tmp_path / "documents")
     generate.conversations.clear()
     yield llm
-    store.clear()
+    library.reset()
     generate.conversations.clear()
 
 

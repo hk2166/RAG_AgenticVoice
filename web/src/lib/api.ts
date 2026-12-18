@@ -34,6 +34,20 @@ export interface ChatReply {
 }
 
 const SESSION_KEY = "voice-rag.session"
+const CLIENT_KEY = "voice-rag.client"
+
+/**
+ * One id per browser. The server files documents under it, so each visitor
+ * sees only their own, across tabs and new conversations.
+ */
+export function clientId(): string {
+  let id = localStorage.getItem(CLIENT_KEY)
+  if (!id) {
+    id = crypto.randomUUID()
+    localStorage.setItem(CLIENT_KEY, id)
+  }
+  return id
+}
 
 /** One id per browser tab, so each tab keeps its own conversation memory on the server. */
 export function sessionId(): string {
@@ -54,6 +68,7 @@ export function resetSession(): string {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set("X-Session-Id", sessionId())
+  headers.set("X-Client-Id", clientId())
 
   let response: Response
   try {
@@ -92,6 +107,8 @@ export const api = {
 
   ingestText: (text: string, title: string) =>
     request<DocumentInfo>("/ingest/text", json({ text, title })),
+
+  removeDocument: () => request<DocumentStatus>("/api/document", { method: "DELETE" }),
 
   chat: (message: string, speak: boolean) =>
     request<ChatReply>("/chat", json({ message, tts: speak })),

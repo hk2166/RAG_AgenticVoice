@@ -27,7 +27,7 @@ def loaded(client):
 
 
 def test_health(client):
-    assert client.get("/api/health").json() == {"status": "ok", "document_loaded": False}
+    assert client.get("/api/health").json() == {"status": "ok"}
 
 
 def test_chat_before_upload_is_a_clear_error(client, llm):
@@ -87,9 +87,47 @@ def test_history_is_per_session(client, loaded, llm):
 
 def test_new_document_clears_history(client, loaded, llm):
     client.post("/chat", json={"message": "first"}, headers=ALICE)
-    client.post("/ingest/text", json={"text": DOC + " Extra sentence for a new document."})
+    client.post("/ingest/text", json={"text": DOC + " Extra sentence for a new document."}, headers=ALICE)
     client.post("/chat", json={"message": "second"}, headers=ALICE)
     assert len(llm.calls_for("voice assistant")[-1]["messages"]) == 1
+
+
+def test_documents_belong_to_their_owner(client, llm):
+    ann = {"X-Client-Id": "ann-browser-0001"}
+    ben = {"X-Client-Id": "ben-browser-0002"}
+    res = client.post("/ingest/text", json={"text": DOC, "title": "Ann's notes"}, headers=ann)
+    assert res.status_code == 200
+
+    assert client.get("/api/document", headers=ann).json()["title"] == "Ann's notes"
+    assert client.get("/api/document", headers=ben).json() == {"loaded": False}
+
+    res = client.post("/chat", json={"message": "traffic project"}, headers=ben)
+    assert res.status_code == 409  # Ben never sees Ann's document
+    assert client.post("/chat", json={"message": "traffic project"}, headers=ann).status_code == 200
+
+
+def test_document_survives_a_restart(client, llm):
+    from app.retrieval.library import library
+
+    owner = {"X-Client-Id": "restart-browser-01"}
+    client.post("/ingest/text", json={"text": DOC, "title": "Kept"}, headers=owner)
+    library.reset()  # what a restart does to memory; the files stay
+
+    assert client.get("/api/document", headers=owner).json()["title"] == "Kept"
+    res = client.post("/chat", json={"message": "who built the water project"}, headers=owner)
+    assert res.status_code == 200
+    assert "reservoir" in llm.calls_for("voice assistant")[-1]["messages"][-1]["content"]
+
+
+def test_delete_document(client, loaded):
+    assert client.delete("/api/document").json() == {"loaded": False}
+    assert client.get("/api/document").json() == {"loaded": False}
+    assert client.post("/chat", json={"message": "hi"}).status_code == 409
+
+
+def test_invalid_client_header(client):
+    res = client.get("/api/document", headers={"X-Client-Id": "../../etc"})
+    assert res.status_code == 400
 
 
 def test_invalid_session_header(client, loaded):

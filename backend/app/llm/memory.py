@@ -46,6 +46,10 @@ class ConversationStore:
             while len(self._sessions) > self._max_sessions:
                 self._sessions.popitem(last=False)
 
+    def forget(self, session_id: str) -> None:
+        with self._lock:
+            self._sessions.pop(session_id, None)
+
     def clear(self) -> None:
         with self._lock:
             self._sessions.clear()

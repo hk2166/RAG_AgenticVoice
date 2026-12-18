@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type DragEvent } from "react"
-import { FileText, FileUp, LoaderCircle, RefreshCw, TextCursorInput } from "lucide-react"
+import { FileText, FileUp, LoaderCircle, RefreshCw, TextCursorInput, Trash2 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -19,6 +19,7 @@ const MAX_PDF_MB = 20
 /** Left column: what the assistant knows about, and how it answers. */
 export function SourcePanel({ onDone }: { onDone?: () => void }) {
   const document = useAppStore((s) => s.document)
+  const removeDocument = useAppStore((s) => s.removeDocument)
   const [replacing, setReplacing] = useState(false)
 
   const showForm = document.status === "empty" || (document.status === "ready" && replacing)
@@ -40,12 +41,18 @@ export function SourcePanel({ onDone }: { onDone?: () => void }) {
           </h2>
 
           {document.status === "checking" && <SourceSkeleton />}
-          {document.status === "indexing" && <IndexingCard name={document.name} kind={document.kind} />}
+          {document.status === "indexing" && (
+            <IndexingCard name={document.name} kind={document.kind} restoring={document.restoring} />
+          )}
           {document.status === "ready" && (
             <DocumentCard
               doc={document.doc}
               replacing={replacing}
               onReplace={() => setReplacing((r) => !r)}
+              onRemove={() => {
+                setReplacing(false)
+                void removeDocument()
+              }}
             />
           )}
           {showForm && (
@@ -64,7 +71,8 @@ export function SourcePanel({ onDone }: { onDone?: () => void }) {
       </div>
 
       <p className="border-t px-5 py-4 text-xs leading-relaxed text-muted-foreground">
-        Answers come only from the document you add. If it isn't in there, the assistant says so.
+        Answers come only from the document you add. If it isn't in there, the assistant says so. Your
+        document is private to this browser.
       </p>
     </div>
   )
@@ -74,10 +82,12 @@ function DocumentCard({
   doc,
   replacing,
   onReplace,
+  onRemove,
 }: {
   doc: LoadedDocument
   replacing: boolean
   onReplace: () => void
+  onRemove: () => void
 }) {
   const Icon = doc.kind === "pdf" ? FileText : TextCursorInput
   return (
@@ -97,15 +107,34 @@ function DocumentCard({
           Ready
         </Badge>
       </div>
-      <Button variant="ghost" size="sm" className="mt-3 -ml-2 text-muted-foreground" onClick={onReplace}>
-        <RefreshCw aria-hidden />
-        {replacing ? "Keep this document" : "Replace document"}
-      </Button>
+      <div className="mt-3 -ml-2 flex flex-wrap gap-1">
+        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onReplace}>
+          <RefreshCw aria-hidden />
+          {replacing ? "Keep this document" : "Replace document"}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground hover:text-destructive"
+          onClick={onRemove}
+        >
+          <Trash2 aria-hidden />
+          Remove
+        </Button>
+      </div>
     </div>
   )
 }
 
-function IndexingCard({ name, kind }: { name: string; kind: "pdf" | "text" }) {
+function IndexingCard({
+  name,
+  kind,
+  restoring,
+}: {
+  name: string
+  kind: "pdf" | "text"
+  restoring?: boolean
+}) {
   return (
     <div className="rounded-xl border bg-card p-4 shadow-xs" role="status">
       <div className="flex items-center gap-3">
@@ -115,7 +144,11 @@ function IndexingCard({ name, kind }: { name: string; kind: "pdf" | "text" }) {
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{name}</p>
           <p className="text-xs text-muted-foreground">
-            {kind === "pdf" ? "Reading pages and indexing passages…" : "Indexing passages…"}
+            {restoring
+              ? "Restoring your document…"
+              : kind === "pdf"
+                ? "Reading pages and indexing passages…"
+                : "Indexing passages…"}
           </p>
         </div>
       </div>
