@@ -1,11 +1,12 @@
 import { useState } from "react"
-import { Menu, SquarePen } from "lucide-react"
+import { Download, Menu, SquarePen } from "lucide-react"
 
 import { SourcePanel } from "@/components/app/source-panel"
 import { statusLine } from "@/components/app/phase"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { downloadConversation } from "@/lib/export"
 import { cn } from "@/lib/utils"
 import { selectBusy, useAppStore } from "@/store/app-store"
 
@@ -15,6 +16,7 @@ export function TopBar() {
   const hasMessages = useAppStore((s) => s.messages.length > 0)
   const busy = useAppStore(selectBusy)
   const newConversation = useAppStore((s) => s.newConversation)
+  const exportConversation = () => downloadConversation(title, useAppStore.getState().messages)
   const [sourcesOpen, setSourcesOpen] = useState(false)
 
   const status = statusLine(document, phase)
@@ -45,6 +47,16 @@ export function TopBar() {
           {status.label}
         </p>
       </div>
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button variant="ghost" size="sm" onClick={exportConversation} disabled={!hasMessages}>
+            <Download aria-hidden />
+            <span className="hidden sm:inline">Export</span>
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Download this conversation as a Markdown file.</TooltipContent>
+      </Tooltip>
 
       <Tooltip>
         <TooltipTrigger asChild>
