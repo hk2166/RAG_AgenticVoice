@@ -3,14 +3,14 @@ from __future__ import annotations
 import base64
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.llm.generate import generate_answer
 from app.routes.deps import client_id, read_upload, session_id
-from app.stt.transcribe import transcribe_audio
+from app.stt.transcribe import available_models, default_model, transcribe_audio
 from app.tts.synthesize import text_to_speech
 
 router = APIRouter()
@@ -28,9 +28,11 @@ def _header_safe(value: str) -> str:
     return quote(" ".join(value.split()), safe=" .,!?-_()'\"")
 
 
-async def _transcribe_upload(audio: UploadFile) -> str:
+async def _transcribe_upload(audio: UploadFile, model: str | None = None) -> str:
+    if model is not None and model not in {m["id"] for m in available_models()}:
+        raise HTTPException(status_code=400, detail="That speech recognition model isn't offered here.")
     data = await read_upload(audio, settings.max_audio_mb, "audio")
-    question = await transcribe_audio(data, audio.content_type)
+    question = await transcribe_audio(data, audio.content_type, model)
     if not question:
         raise HTTPException(status_code=422, detail="Couldn't make out any speech. Please try again.")
     return question
@@ -57,11 +59,12 @@ async def chat_query(
 @router.post("/voice")
 async def voice_query(
     audio: UploadFile = File(...),
+    model: str | None = Form(default=None),
     sid: str = Depends(session_id),
     owner: str = Depends(client_id),
 ):
     """Full voice pipeline: audio in, MP3 answer out. Text travels in response headers."""
-    question = await _transcribe_upload(audio)
+    question = await _transcribe_upload(audio, model)
     answer = await generate_answer(question, sid, owner)
     speech = await text_to_speech(answer)
     return Response(
@@ -75,6 +78,12 @@ async def voice_query(
 
 
 @router.post("/voice/text")
-async def voice_to_text(audio: UploadFile = File(...)):
+async def voice_to_text(audio: UploadFile = File(...), model: str | None = Form(default=None)):
     """Transcribe audio and return the text. The web UI sends it on to /chat."""
-    return {"question": await _transcribe_upload(audio)}
+    return {"question": await _transcribe_upload(audio, model)}
+
+
+@router.get("/api/stt-models")
+async def speech_models():
+    """Speech recognition models the app's settings can switch between, without a restart."""
+    return {"default": default_model(), "models": available_models()}

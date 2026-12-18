@@ -14,6 +14,7 @@ from app.ingestion.ingest import IngestionError
 from app.llm.client import LLMError
 from app.retrieval.library import library
 from app.retrieval.store import NoDocumentLoaded
+from app.stt.transcribe import SpeechServiceError
 from app.routes.ingest import router as ingest_router
 from app.routes.voice import router as voice_router
 
@@ -63,6 +64,11 @@ async def _no_document(_: Request, exc: NoDocumentLoaded):
 @app.exception_handler(IngestionError)
 async def _ingestion_error(_: Request, exc: IngestionError):
     return _error(400, str(exc))
+
+
+@app.exception_handler(SpeechServiceError)
+async def _speech_error(_: Request, exc: SpeechServiceError):
+    return _error(502, str(exc))
 
 
 @app.exception_handler(LLMError)

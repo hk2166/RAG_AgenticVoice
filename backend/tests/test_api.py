@@ -206,7 +206,7 @@ def test_llm_failure_returns_json_error(client, loaded, llm):
 
 
 def test_voice_text_with_silence(client, monkeypatch):
-    async def silent(audio, mime_type=None):
+    async def silent(audio, mime_type=None, model=None):
         return ""
 
     monkeypatch.setattr("app.routes.voice.transcribe_audio", silent)
@@ -218,7 +218,7 @@ def test_voice_text_with_silence(client, monkeypatch):
 def test_voice_text_passes_mime_type(client, monkeypatch):
     seen = {}
 
-    async def fake(audio, mime_type=None):
+    async def fake(audio, mime_type=None, model=None):
         seen["mime"] = mime_type
         return "hello there"
 
@@ -229,7 +229,7 @@ def test_voice_text_passes_mime_type(client, monkeypatch):
 
 
 def test_full_voice_endpoint(client, loaded, monkeypatch):
-    async def fake(audio, mime_type=None):
+    async def fake(audio, mime_type=None, model=None):
         return "what is the water project"
 
     monkeypatch.setattr("app.routes.voice.transcribe_audio", fake)
@@ -238,3 +238,44 @@ def test_full_voice_endpoint(client, loaded, monkeypatch):
     assert res.headers["content-type"] == "audio/mpeg"
     assert res.headers["x-transcription"] == "what is the water project"
     assert res.content == b"ID3fake-mp3"
+
+
+def test_speech_models_are_listed(client, monkeypatch):
+    import dataclasses
+
+    from app.stt import transcribe
+
+    monkeypatch.setattr(transcribe, "settings", dataclasses.replace(transcribe.settings, gemini_api_key="k"))
+    body = client.get("/api/stt-models").json()
+    ids = [m["id"] for m in body["models"]]
+    assert body["default"] == ids[0]
+    assert all(m["label"] for m in body["models"])
+
+
+def test_voice_text_passes_the_chosen_model(client, monkeypatch):
+    seen = {}
+
+    async def fake(audio, mime_type=None, model=None):
+        seen["model"] = model
+        return "hello"
+
+    monkeypatch.setattr("app.routes.voice.transcribe_audio", fake)
+    monkeypatch.setattr("app.routes.voice.available_models", lambda: [{"id": "gem-b", "label": "B"}])
+    files = {"audio": ("a.webm", b"data", "audio/webm")}
+    assert client.post("/voice/text", files=files, data={"model": "gem-b"}).status_code == 200
+    assert seen["model"] == "gem-b"
+
+    res = client.post("/voice/text", files=files, data={"model": "something-else"})
+    assert res.status_code == 400
+
+
+def test_speech_service_down_is_a_clear_error(client, monkeypatch):
+    from app.stt.transcribe import SpeechServiceError
+
+    async def broken(audio, mime_type=None, model=None):
+        raise SpeechServiceError("Speech recognition failed (gem-a). Try another model under Preferences.")
+
+    monkeypatch.setattr("app.routes.voice.transcribe_audio", broken)
+    res = client.post("/voice/text", files={"audio": ("a.webm", b"data", "audio/webm")})
+    assert res.status_code == 502
+    assert "Preferences" in res.json()["error"]

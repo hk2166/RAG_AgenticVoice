@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type DragEvent } from "react"
-import { FileText, FileUp, LoaderCircle, Plus, TextCursorInput, Trash2, X } from "lucide-react"
+import { ChevronDown, FileText, FileUp, LoaderCircle, Plus, TextCursorInput, Trash2, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -350,6 +350,46 @@ function Preferences() {
         </div>
         <Switch id={id} checked={speakAnswers} onCheckedChange={setSpeakAnswers} />
       </div>
+      <SpeechModelPicker />
     </section>
+  )
+}
+
+/** Choose the speech recognition model. The next recording uses it; no reload needed. */
+function SpeechModelPicker() {
+  const models = useAppStore((s) => s.speechModels)
+  const chosen = useAppStore((s) => s.sttModel ?? s.defaultSpeechModel ?? "")
+  const fallback = useAppStore((s) => s.defaultSpeechModel)
+  const setSttModel = useAppStore((s) => s.setSttModel)
+  const ids = { select: useId(), hint: useId() }
+
+  if (models.length === 0) return null
+
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={ids.select}>Speech recognition</Label>
+      <div className="relative">
+        <select
+          id={ids.select}
+          value={chosen}
+          onChange={(e) => setSttModel(e.target.value)}
+          aria-describedby={ids.hint}
+          className="h-9 w-full appearance-none rounded-md border border-input bg-transparent py-1 pr-8 pl-3 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+        >
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.id === fallback ? `${m.label} (default)` : m.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+      </div>
+      <p id={ids.hint} className="text-xs text-muted-foreground">
+        Turns your voice into text. Switch if voice questions aren&apos;t being understood.
+      </p>
+    </div>
   )
 }

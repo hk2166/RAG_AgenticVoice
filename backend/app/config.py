@@ -24,6 +24,10 @@ def _env_str(name: str, default: str) -> str:
     return value.strip() if value and value.strip() else default
 
 
+def _env_list(name: str, default: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in _env_str(name, default).split(",") if item.strip())
+
+
 def _env_int(name: str, default: int) -> int:
     value = os.getenv(name)
     if value is None or not value.strip():
@@ -52,7 +56,8 @@ class Settings:
     # Model for the two small helper calls (query rewrite + rerank). They sit on
     # the critical path of every question, so a faster model here cuts latency.
     llm_fast_model: str
-    stt_model: str
+    stt_model: str  # default speech-to-text model; browsers may pick another from stt_models
+    stt_models: tuple[str, ...]  # Gemini models offered in the app's settings
     groq_stt_model: str
     tts_voice: str
 
@@ -84,7 +89,8 @@ def load_settings() -> Settings:
         groq_api_key=os.getenv("GROQ_API_KEY") or None,
         llm_model=llm_model,
         llm_fast_model=_env_str("LLM_FAST_MODEL", llm_model),
-        stt_model=_env_str("STT_MODEL", "gemini-2.5-flash"),
+        stt_model=_env_str("STT_MODEL", "gemini-3.5-flash-lite"),
+        stt_models=_env_list("STT_MODELS", "gemini-3.5-flash-lite,gemini-3.1-flash-lite"),
         groq_stt_model=_env_str("GROQ_STT_MODEL", "whisper-large-v3"),
         tts_voice=_env_str("TTS_VOICE", "en-IN-NeerjaNeural"),
         chunk_size=_env_int("CHUNK_SIZE", 800),

@@ -36,6 +36,16 @@ export interface ChatReply {
   audio_base64?: string
 }
 
+export interface SpeechModel {
+  id: string
+  label: string
+}
+
+export interface SpeechModels {
+  default: string
+  models: SpeechModel[]
+}
+
 const SESSION_KEY = "voice-rag.session"
 const CLIENT_KEY = "voice-rag.client"
 
@@ -118,9 +128,13 @@ export const api = {
   chat: (message: string, speak: boolean, documents?: string[]) =>
     request<ChatReply>("/chat", json({ message, tts: speak, documents })),
 
-  transcribe: (audio: Blob) => {
+  speechModels: () => request<SpeechModels>("/api/stt-models"),
+
+  /** `model` picks the speech recognition model; leave it out for the server's default. */
+  transcribe: (audio: Blob, model?: string) => {
     const form = new FormData()
     form.append("audio", audio, `question.${extensionFor(audio.type)}`)
+    if (model) form.append("model", model)
     return request<{ question: string }>("/voice/text", { method: "POST", body: form })
   },
 }
