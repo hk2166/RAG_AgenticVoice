@@ -151,7 +151,7 @@ Every setting can be overridden with an environment variable or a line in `backe
 | `GROQ_API_KEY`      | none, optional       | Speech-to-text fallback                                     |
 | `LLM_MODEL`         | `claude-opus-4-8`    | Model that writes the spoken answer                         |
 | `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for query rewrite and rerank, both on the hot path    |
-| `STT_MODEL`         | `gemini-2.5-flash`   | Gemini transcription model                                  |
+| `STT_MODEL`         | `gemini-3.5-flash-lite` | Gemini transcription model                               |
 | `TTS_VOICE`         | `en-IN-NeerjaNeural` | Any Edge-TTS voice name                                     |
 | `CHUNK_SIZE`        | `800`                | Characters per chunk                                        |
 | `CHUNK_OVERLAP`     | `120`                | Characters shared between neighbouring chunks               |

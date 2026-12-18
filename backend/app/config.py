@@ -75,7 +75,7 @@ def load_settings() -> Settings:
         groq_api_key=os.getenv("GROQ_API_KEY") or None,
         llm_model=llm_model,
         llm_fast_model=_env_str("LLM_FAST_MODEL", llm_model),
-        stt_model=_env_str("STT_MODEL", "gemini-2.5-flash"),
+        stt_model=_env_str("STT_MODEL", "gemini-3.5-flash-lite"),
         groq_stt_model=_env_str("GROQ_STT_MODEL", "whisper-large-v3"),
         tts_voice=_env_str("TTS_VOICE", "en-IN-NeerjaNeural"),
         chunk_size=_env_int("CHUNK_SIZE", 800),
