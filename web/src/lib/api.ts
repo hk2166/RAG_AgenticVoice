@@ -13,6 +13,9 @@ export class ApiError extends Error {
 }
 
 export interface DocumentInfo {
+  id: string
+  /** Nanoseconds since the epoch. Only used for ordering. */
+  created_at?: number
   /** PDF file name, for uploads. */
   filename?: string
   /** Title, for pasted text. */
@@ -22,8 +25,8 @@ export interface DocumentInfo {
   chunks?: number
 }
 
-export interface DocumentStatus extends DocumentInfo {
-  loaded: boolean
+export interface DocumentList {
+  documents: DocumentInfo[]
 }
 
 export interface ChatReply {
@@ -97,7 +100,7 @@ function json(body: unknown): RequestInit {
 }
 
 export const api = {
-  documentStatus: () => request<DocumentStatus>("/api/document"),
+  documents: () => request<DocumentList>("/api/documents"),
 
   ingestPdf: (file: File) => {
     const form = new FormData()
@@ -108,10 +111,12 @@ export const api = {
   ingestText: (text: string, title: string) =>
     request<DocumentInfo>("/ingest/text", json({ text, title })),
 
-  removeDocument: () => request<DocumentStatus>("/api/document", { method: "DELETE" }),
+  removeDocument: (id: string) =>
+    request<DocumentList>(`/api/documents/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
-  chat: (message: string, speak: boolean) =>
-    request<ChatReply>("/chat", json({ message, tts: speak })),
+  /** `documents` limits the answer to those ids; leave it out to use every document. */
+  chat: (message: string, speak: boolean, documents?: string[]) =>
+    request<ChatReply>("/chat", json({ message, tts: speak, documents })),
 
   transcribe: (audio: Blob) => {
     const form = new FormData()

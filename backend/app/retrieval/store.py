@@ -23,6 +23,7 @@ class NoDocumentLoaded(RuntimeError):
 class Hit:
     chunk: str
     score: float
+    document: str = ""  # name of the document the passage came from
 
 
 @dataclass(frozen=True)
