@@ -1,7 +1,8 @@
 """
-Document ingestion: extract text, split it into chunks, embed, and index.
+Document ingestion: extract text, split it into chunks, and embed.
 
-PDF and pasted text share one pipeline (``_index_text``).
+PDF and pasted text share one pipeline (``_prepare``). The result is handed to
+``app.retrieval.library``, which stores it for the owner who uploaded it.
 
 Callers may pass ``describe``: given the cleaned text, it starts work (the
 document overview) and returns a Future. The work runs while the chunks are
@@ -22,8 +23,8 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from app.config import settings
-from app.embeddings import EMBEDDING_DIM, embed_texts
-from app.retrieval.store import store
+from app.embeddings import embed_texts
+from app.retrieval.library import PreparedDocument
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ def split_text(text: str) -> list[str]:
 Describe = Callable[[str], "Future[dict]"]
 
 
-def _index_text(text: str, meta: dict, describe: Describe | None = None) -> dict:
+def _prepare(text: str, meta: dict, describe: Describe | None = None) -> PreparedDocument:
     text = clean_text(text)
     if not text:
         raise IngestionError("No readable text was found in this document.")
@@ -79,16 +80,19 @@ def _index_text(text: str, meta: dict, describe: Describe | None = None) -> dict
             meta = {**meta, **pending.result()}
         except Exception:
             logger.warning("Document overview failed; indexing without it", exc_info=True)
-    store.replace(chunks, vectors, meta)
 
     logger.info(
-        "Indexed %s: %d characters, %d chunks in %.1fs",
+        "Embedded %s: %d characters, %d chunks in %.1fs",
         meta.get("filename") or meta.get("title"),
         len(text),
         len(chunks),
         time.perf_counter() - started,
     )
-    return {**meta, "characters": len(text), "chunks": len(chunks), "dim": EMBEDDING_DIM}
+    return PreparedDocument(
+        chunks=chunks,
+        vectors=vectors,
+        meta={**meta, "characters": len(text), "chunks": len(chunks)},
+    )
 
 
 def _source(meta: dict, url: str | None) -> dict:
@@ -101,7 +105,7 @@ def ingest_pdf_bytes(
     filename: str = "document.pdf",
     describe: Describe | None = None,
     url: str | None = None,
-) -> dict:
+) -> PreparedDocument:
     try:
         reader = PdfReader(io.BytesIO(pdf_bytes))
         pages = [page.extract_text() or "" for page in reader.pages]
@@ -113,7 +117,7 @@ def ingest_pdf_bytes(
         raise IngestionError(
             "No text could be extracted. The PDF may be scanned images; try pasting the text instead."
         )
-    return _index_text(text, _source({"filename": filename, "pages": len(pages)}, url), describe)
+    return _prepare(text, _source({"filename": filename, "pages": len(pages)}, url), describe)
 
 
 def ingest_text(
@@ -121,5 +125,5 @@ def ingest_text(
     title: str = "Pasted Text",
     describe: Describe | None = None,
     url: str | None = None,
-) -> dict:
-    return _index_text(text, _source({"title": title}, url), describe)
+) -> PreparedDocument:
+    return _prepare(text, _source({"title": title}, url), describe)

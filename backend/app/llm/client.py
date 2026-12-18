@@ -9,6 +9,7 @@ and keeps the event loop free without thread hops.
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
 from functools import lru_cache
 from typing import Any
 
@@ -52,3 +53,16 @@ async def complete(
     if not text:
         raise LLMError("The model returned an empty response.")
     return text
+
+
+async def stream_message(**request: Any) -> AsyncIterator[str | anthropic.types.Message]:
+    """
+    Stream one Messages request: yield its text as the model writes it, then
+    the complete ``Message`` (with any tool calls and the stop reason).
+    """
+    async with get_client().messages.stream(**request) as stream:
+        async for event in stream:
+            if event.type == "text" and event.text:
+                yield event.text
+        yield await stream.get_final_message()
+

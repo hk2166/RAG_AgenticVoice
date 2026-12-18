@@ -12,8 +12,11 @@ from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.ingestion.ingest import IngestionError
 from app.llm.client import LLMError
-from app.retrieval.store import NoDocumentLoaded, store
+from app.retrieval.library import library
+from app.retrieval.store import NoDocumentLoaded
+from app.stt.transcribe import SpeechServiceError
 from app.routes.ingest import router as ingest_router
+from app.routes.stream import router as stream_router
 from app.routes.voice import router as voice_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -64,6 +67,11 @@ async def _ingestion_error(_: Request, exc: IngestionError):
     return _error(400, str(exc))
 
 
+@app.exception_handler(SpeechServiceError)
+async def _speech_error(_: Request, exc: SpeechServiceError):
+    return _error(502, str(exc))
+
+
 @app.exception_handler(LLMError)
 async def _llm_error(_: Request, exc: LLMError):
     return _error(502, str(exc))
@@ -95,12 +103,20 @@ if not (settings.gemini_api_key or settings.groq_api_key):
 # ── Routes ──────────────────────────────────────────────────
 
 app.include_router(voice_router, tags=["Voice"])
+app.include_router(stream_router, tags=["Voice"])
 app.include_router(ingest_router, tags=["Ingest"])
 
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "document_loaded": store.is_loaded}
+    return {"status": "ok"}
+
+
+if settings.data_dir is None:
+    logger.info("DATA_DIR is empty; documents are kept in memory only")
+else:
+    logger.info("Saving documents under %s", settings.data_dir)
+    library.prune()
 
 
 # The built web app (web/dist). Mounted last so it never shadows an API route.

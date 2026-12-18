@@ -288,8 +288,8 @@ def test_ingest_url_indexes_a_web_page(client, web):
     assert body["chunks"] >= 1
     assert "summary" in body
 
-    status = client.get("/api/document").json()
-    assert status["loaded"] is True and status["url"] == "https://example.com/solar"
+    [status] = client.get("/api/documents").json()["documents"]
+    assert status["url"] == "https://example.com/solar"
 
 
 def test_ingest_url_indexes_a_pdf(client, web):
@@ -314,7 +314,7 @@ def test_ingest_url_refuses_private_addresses(client, web):
     res = client.post("/ingest/url", json={"url": "http://169.254.169.254/latest/meta-data/"})
     assert res.status_code == 400
     assert "private or local" in res.json()["error"]
-    assert client.get("/api/document").json()["loaded"] is False
+    assert client.get("/api/documents").json() == {"documents": []}
 
 
 def test_ingest_url_refuses_pages_without_text(client, web):

@@ -5,6 +5,7 @@ import { ErrorBoundary } from "@/components/app/error-boundary"
 import { MicButton } from "@/components/app/mic-button"
 import { SourcePanel } from "@/components/app/source-panel"
 import { TopBar } from "@/components/app/top-bar"
+import { useHandsFree } from "@/hooks/use-hands-free"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { useAppStore } from "@/store/app-store"
 
@@ -22,9 +23,10 @@ function isInteractive(target: EventTarget | null): boolean {
 function useVoiceShortcuts() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      const { phase, toggleVoice, cancelListening, stopSpeaking } = useAppStore.getState()
+      const { phase, handsFree, toggleVoice, cancelListening, stopSpeaking, endHandsFree } = useAppStore.getState()
       if (event.key === "Escape") {
-        if (phase === "listening") cancelListening()
+        if (handsFree) endHandsFree()
+        else if (phase === "listening") cancelListening()
         else if (phase === "speaking") stopSpeaking()
         return
       }
@@ -44,18 +46,28 @@ function useVoiceShortcuts() {
  * panel on the right.
  */
 export default function App() {
-  const loadDocumentStatus = useAppStore((s) => s.loadDocumentStatus)
-  const voiceActive = useAppStore((s) => s.phase === "listening" || s.phase === "speaking" || s.phase === "transcribing")
+  const loadDocuments = useAppStore((s) => s.loadDocuments)
+  const loadSpeechModels = useAppStore((s) => s.loadSpeechModels)
+  // In hands-free mode the card stays up through the whole turn, so it doesn't flicker between steps.
+  const voiceActive = useAppStore(
+    (s) =>
+      s.phase === "listening" ||
+      s.phase === "speaking" ||
+      s.phase === "transcribing" ||
+      (s.handsFree && s.phase === "thinking"),
+  )
   const wide = useMediaQuery("(min-width: 80rem)")
 
   useEffect(() => {
-    void loadDocumentStatus()
-  }, [loadDocumentStatus])
+    void loadDocuments()
+    void loadSpeechModels()
+  }, [loadDocuments, loadSpeechModels])
   useVoiceShortcuts()
+  useHandsFree()
 
   return (
     <div className="flex h-dvh overflow-hidden bg-background">
-      <aside className="hidden w-[22rem] shrink-0 border-r bg-sidebar lg:block" aria-label="Source and settings">
+      <aside className="hidden w-[22rem] shrink-0 border-r bg-sidebar lg:block" aria-label="Documents and settings">
         <SourcePanel />
       </aside>
       <main className="relative flex min-w-0 flex-1 flex-col">

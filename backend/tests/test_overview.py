@@ -36,8 +36,7 @@ def test_ingest_text_returns_summary_and_suggestions(client, llm):
 
 def test_document_status_keeps_the_overview(client):
     client.post("/ingest/text", json={"text": DOC, "title": "Projects"})
-    status = client.get("/api/document").json()
-    assert status["loaded"] is True
+    [status] = client.get("/api/documents").json()["documents"]
     assert status["summary"].startswith("A report")
     assert len(status["suggestions"]) == 3
 
@@ -51,7 +50,7 @@ def test_overview_failure_still_indexes(client, llm, caplog):
     assert body["chunks"] >= 1
     assert body["summary"] == ""
     assert body["suggestions"] == []
-    assert client.get("/api/document").json()["loaded"] is True
+    assert len(client.get("/api/documents").json()["documents"]) == 1
     assert "Could not summarize" in caplog.text
 
 
