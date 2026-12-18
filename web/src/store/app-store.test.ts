@@ -181,3 +181,42 @@ it("a new conversation gets a new server session", () => {
   expect(useAppStore.getState().messages).toEqual([])
   expect(sessionStorage.getItem("voice-rag.session")).not.toBe("old-session-id")
 })
+
+describe("speech recognition model", () => {
+  const offered = {
+    default: "gemini-3.5-flash-lite",
+    models: [
+      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite" },
+      { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite" },
+    ],
+  }
+
+  it("loads the offered models and forgets a choice that is no longer offered", async () => {
+    useAppStore.setState({ sttModel: "gemini-2.5-flash" })
+    vi.spyOn(api, "speechModels").mockResolvedValue(offered)
+
+    await useAppStore.getState().loadSpeechModels()
+
+    const s = useAppStore.getState()
+    expect(s.speechModels).toHaveLength(2)
+    expect(s.defaultSpeechModel).toBe("gemini-3.5-flash-lite")
+    expect(s.sttModel).toBeNull()
+  })
+
+  it("sends the chosen model with the next recording, and none for the default", async () => {
+    useAppStore.setState({ document: ready, defaultSpeechModel: offered.default, speakAnswers: false })
+    const transcribe = vi.spyOn(api, "transcribe").mockResolvedValue({ question: "Q" })
+    vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A" })
+
+    useAppStore.getState().setSttModel("gemini-3.1-flash-lite")
+    useAppStore.setState({ phase: "listening" })
+    await useAppStore.getState().submitRecording(new Blob(["a"]))
+    expect(transcribe).toHaveBeenLastCalledWith(expect.any(Blob), "gemini-3.1-flash-lite")
+
+    useAppStore.getState().setSttModel("gemini-3.5-flash-lite")
+    expect(useAppStore.getState().sttModel).toBeNull()
+    useAppStore.setState({ phase: "listening" })
+    await useAppStore.getState().submitRecording(new Blob(["a"]))
+    expect(transcribe).toHaveBeenLastCalledWith(expect.any(Blob), undefined)
+  })
+})

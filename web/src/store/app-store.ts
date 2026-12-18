@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
-import { api, base64ToBlob, resetSession, type DocumentInfo } from "@/lib/api"
+import { api, base64ToBlob, resetSession, type DocumentInfo, type SpeechModel } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
 import { micRecorder } from "@/lib/recorder"
 
@@ -41,6 +41,8 @@ export interface ChatMessage {
 
 interface Settings {
   speakAnswers: boolean
+  /** Speech recognition model chosen in Preferences; null uses the server's default. */
+  sttModel: string | null
 }
 
 interface AppState extends Settings {
@@ -62,6 +64,12 @@ interface AppState extends Settings {
   stopSpeaking(): void
   newConversation(): void
   setSpeakAnswers(value: boolean): void
+  /** Models the server offers for speech recognition, default first. Empty until loaded. */
+  speechModels: SpeechModel[]
+  defaultSpeechModel: string | null
+  loadSpeechModels(): Promise<void>
+  /** Switch speech recognition model; takes effect on the next recording. */
+  setSttModel(id: string): void
 }
 
 const newId = () => crypto.randomUUID()
@@ -112,6 +120,9 @@ export const useAppStore = create<AppState>()(
         phase: "idle",
         messages: [],
         speakAnswers: true,
+        sttModel: null,
+        speechModels: [],
+        defaultSpeechModel: null,
 
         async loadDocumentStatus() {
           try {
@@ -217,7 +228,7 @@ export const useAppStore = create<AppState>()(
           if (get().phase !== "listening") return
           set({ phase: "transcribing" })
           try {
-            const { question } = await api.transcribe(audio)
+            const { question } = await api.transcribe(audio, get().sttModel ?? undefined)
             await get().ask(question, "voice")
           } catch (error) {
             toast.error(errorMessage(error))
@@ -237,6 +248,25 @@ export const useAppStore = create<AppState>()(
           set({ messages: [], phase: "idle" })
         },
 
+        async loadSpeechModels() {
+          try {
+            const { default: fallback, models } = await api.speechModels()
+            // A saved choice the server no longer offers falls back to its default.
+            const offered = models.some((m) => m.id === get().sttModel)
+            set((s) => ({
+              speechModels: models,
+              defaultSpeechModel: fallback,
+              sttModel: offered ? s.sttModel : null,
+            }))
+          } catch {
+            // Not fatal: recordings still use the server's default model.
+          }
+        },
+
+        setSttModel(id) {
+          set({ sttModel: id === get().defaultSpeechModel ? null : id })
+        },
+
         setSpeakAnswers(value) {
           if (!value) get().stopSpeaking()
           set({ speakAnswers: value })
@@ -246,7 +276,7 @@ export const useAppStore = create<AppState>()(
     {
       name: "voice-rag.settings",
       // Only preferences survive a reload; the conversation lives on the server per tab.
-      partialize: (state): Settings => ({ speakAnswers: state.speakAnswers }),
+      partialize: (state): Settings => ({ speakAnswers: state.speakAnswers, sttModel: state.sttModel }),
     },
   ),
 )

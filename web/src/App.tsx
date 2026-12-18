@@ -45,12 +45,14 @@ function useVoiceShortcuts() {
  */
 export default function App() {
   const loadDocumentStatus = useAppStore((s) => s.loadDocumentStatus)
+  const loadSpeechModels = useAppStore((s) => s.loadSpeechModels)
   const voiceActive = useAppStore((s) => s.phase === "listening" || s.phase === "speaking" || s.phase === "transcribing")
   const wide = useMediaQuery("(min-width: 80rem)")
 
   useEffect(() => {
     void loadDocumentStatus()
-  }, [loadDocumentStatus])
+    void loadSpeechModels()
+  }, [loadDocumentStatus, loadSpeechModels])
   useVoiceShortcuts()
 
   return (

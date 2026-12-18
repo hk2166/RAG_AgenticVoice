@@ -151,7 +151,8 @@ Every setting can be overridden with an environment variable or a line in `backe
 | `GROQ_API_KEY`      | none, optional       | Speech-to-text fallback                                     |
 | `LLM_MODEL`         | `claude-opus-4-8`    | Model that writes the spoken answer                         |
 | `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for query rewrite and rerank, both on the hot path    |
-| `STT_MODEL`         | `gemini-3.5-flash-lite` | Gemini transcription model                               |
+| `STT_MODEL`         | `gemini-3.5-flash-lite` | Default speech-to-text model                             |
+| `STT_MODELS`        | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Gemini models offered under Preferences |
 | `TTS_VOICE`         | `en-IN-NeerjaNeural` | Any Edge-TTS voice name                                     |
 | `CHUNK_SIZE`        | `800`                | Characters per chunk                                        |
 | `CHUNK_OVERLAP`     | `120`                | Characters shared between neighbouring chunks               |
@@ -162,6 +163,8 @@ Every setting can be overridden with an environment variable or a line in `backe
 | `MAX_AUDIO_MB`      | `10`                 | Recording size limit                                        |
 
 Setting `LLM_FAST_MODEL` to a smaller, faster Claude model is the easiest way to cut response time, since rewrite and rerank run before every answer.
+
+**Switching the speech model without a restart.** Preferences has a *Speech recognition* menu listing the `STT_MODELS` (plus Groq Whisper when `GROQ_API_KEY` is set). The choice is saved in the browser and used from the next recording. If the chosen model fails (Google retires models, and they return 503 at busy times), the server tries the default and then the other offered models before giving up. To offer a new Gemini model, add it to `STT_MODELS`.
 
 ---
 
@@ -184,13 +187,17 @@ Returns `{"question": "...", "answer": "..."}`, plus `audio_base64` (MP3) when `
 
 ### POST `/voice/text`
 
-Transcribe a recording. Form field `audio`: webm, mp4/m4a, ogg, mp3 or wav.
+Transcribe a recording. Form field `audio`: webm, mp4/m4a, ogg, mp3 or wav. Optional form field `model`: one of the ids from `/api/stt-models`.
 
 ```bash
-curl -X POST http://localhost:8000/voice/text -F "audio=@question.webm"
+curl -X POST http://localhost:8000/voice/text -F "audio=@question.webm" -F "model=gemini-3.1-flash-lite"
 ```
 
-Returns `{"question": "..."}`. Returns 422 if no speech was heard.
+Returns `{"question": "..."}`. Returns 422 if no speech was heard, 400 for a model that isn't offered, and 502 if every speech model failed.
+
+### GET `/api/stt-models`
+
+The speech recognition models the app can switch between: `{"default": "gemini-3.5-flash-lite", "models": [{"id": "...", "label": "..."}]}`.
 
 ### POST `/voice`
 
