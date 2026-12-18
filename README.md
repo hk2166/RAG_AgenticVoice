@@ -27,18 +27,19 @@ Ask questions about a document out loud and hear the answer. Upload a PDF (or pa
 flowchart TD
     A([Browser mic]) -->|MediaRecorder, webm or mp4| B[POST /voice/text]
     B --> C[Gemini STT<br/>Groq Whisper fallback]
-    C -->|transcript| D[POST /chat<br/>with X-Session-Id]
+    C -->|transcript| D[POST /chat/stream<br/>with X-Session-Id]
 
     subgraph RAG [app/llm/generate.py]
         D --> E[Query rewrite<br/>uses this session's recent turns<br/>to resolve 'the second one']
         E --> F[Embed query locally]
         F --> G[FAISS top 12 candidates]
         G --> H[Claude rerank<br/>keep best 5]
-        H --> I[Claude answer<br/>history as real chat turns<br/>passages in document tags]
+        H --> I[Claude answer, streamed<br/>history as real chat turns<br/>passages in document tags]
     end
 
-    I --> J[Edge-TTS to MP3]
-    J --> K([Browser plays answer])
+    I -->|text as it is written| K([Browser shows answer])
+    I -->|each finished sentence| J[Edge-TTS to MP3]
+    J -->|one clip per sentence, in order| L([Browser queues and plays clips])
 
     subgraph INGEST [app/ingestion/ingest.py]
         V([PDF upload or pasted text]) --> W[Extract text<br/>keep paragraph breaks]
@@ -183,6 +184,26 @@ curl -X POST http://localhost:8000/chat \
 Returns `{"question": "...", "answer": "...", "sources": [...]}`, plus `audio_base64` (MP3) when `tts` is true. Returns 409 if no document is loaded.
 
 `sources` lists the passages the answer was written from, as `{"id": 1, "text": "...", "score": 0.62}`. `id` is the number the passage had in the prompt, and `score` is its cosine similarity to the search query.
+
+### POST `/chat/stream`
+
+The same question, with the answer streamed back as newline-delimited JSON (`application/x-ndjson`), one event per line:
+
+```bash
+curl -N -X POST http://localhost:8000/chat/stream \
+     -H "Content-Type: application/json" \
+     -d '{"message": "What is the traffic project?", "tts": true}'
+```
+
+| Event | When |
+| --- | --- |
+| `{"type": "delta", "text": "..."}` | As the answer is written |
+| `{"type": "audio", "index": 0, "text": "...", "audio_base64": "..."}` | With `tts`: one MP3 per sentence, in order, as soon as it is synthesized |
+| `{"type": "sources", "sources": [...]}` | Once the text is complete |
+| `{"type": "done", "answer": "..."}` | Last, after every clip |
+| `{"type": "error", "error": "..."}` | If the answer fails after it started |
+
+Errors before the first event (no document, a bad API key) are ordinary JSON errors with a status code, as for `/chat`.
 
 ### POST `/voice/text`
 
