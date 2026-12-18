@@ -27,7 +27,7 @@ def loaded(client):
 
 
 def test_health(client):
-    assert client.get("/api/health").json() == {"status": "ok", "document_loaded": False}
+    assert client.get("/api/health").json() == {"status": "ok"}
 
 
 def test_chat_before_upload_is_a_clear_error(client, llm):
@@ -40,7 +40,9 @@ def test_chat_before_upload_is_a_clear_error(client, llm):
 def test_ingest_text_then_document_status(client, loaded):
     assert loaded["status"] == "success"
     assert loaded["title"] == "Projects"
-    assert client.get("/api/document").json()["loaded"] is True
+    docs = client.get("/api/documents").json()["documents"]
+    assert [d["title"] for d in docs] == ["Projects"]
+    assert docs[0]["id"] == loaded["id"]
 
 
 def test_ingest_text_too_short(client):
@@ -85,11 +87,105 @@ def test_history_is_per_session(client, loaded, llm):
     assert alice_messages[1]["role"] == "assistant"
 
 
-def test_new_document_clears_history(client, loaded, llm):
+def test_adding_a_document_keeps_the_conversation(client, loaded, llm):
     client.post("/chat", json={"message": "first"}, headers=ALICE)
-    client.post("/ingest/text", json={"text": DOC + " Extra sentence for a new document."})
+    client.post("/ingest/text", json={"text": DOC + " Extra sentence for a new document."}, headers=ALICE)
     client.post("/chat", json={"message": "second"}, headers=ALICE)
-    assert len(llm.calls_for("voice assistant")[-1]["messages"]) == 1
+    assert len(llm.calls_for("voice assistant")[-1]["messages"]) == 3
+
+
+GARDEN = (
+    "Tomatoes need six hours of direct sunlight every day.\n\n"
+    "Basil grows well next to tomatoes and keeps pests away."
+)
+
+
+def _passages(llm) -> str:
+    return llm.calls_for("voice assistant")[-1]["messages"][-1]["content"]
+
+
+def test_answers_draw_on_every_document_by_default(client, loaded, llm):
+    client.post("/ingest/text", json={"text": GARDEN, "title": "Garden"})
+    llm.rerank_reply = "0, 1, 2, 3, 4"
+
+    client.post("/chat", json={"message": "tomatoes sunlight and the traffic project cameras"})
+    prompt = _passages(llm)
+    assert 'document="Garden"' in prompt and 'document="Projects"' in prompt
+
+
+def test_answers_can_be_limited_to_chosen_documents(client, loaded, llm):
+    garden = client.post("/ingest/text", json={"text": GARDEN, "title": "Garden"}).json()
+    llm.rerank_reply = "0, 1, 2, 3, 4"
+
+    res = client.post("/chat", json={"message": "traffic cameras tomatoes", "documents": [garden["id"]]})
+    assert res.status_code == 200
+    prompt = _passages(llm)
+    assert 'document="Garden"' in prompt and "Projects" not in prompt
+
+
+def test_choosing_no_matching_documents_is_a_clear_error(client, loaded, llm):
+    res = client.post("/chat", json={"message": "hi", "documents": ["0123456789ab"]})
+    assert res.status_code == 409
+    assert llm.calls == []
+
+
+def test_library_has_a_limit(client, monkeypatch):
+    from app.retrieval import library as library_module
+
+    monkeypatch.setattr(library_module.library, "_max_per_owner", 2)
+    assert client.post("/ingest/text", json={"text": DOC, "title": "One"}).status_code == 200
+    assert client.post("/ingest/text", json={"text": GARDEN, "title": "Two"}).status_code == 200
+    res = client.post("/ingest/text", json={"text": DOC, "title": "Three"})
+    assert res.status_code == 409
+    assert "Remove one" in res.json()["error"]
+
+
+def test_documents_belong_to_their_owner(client, llm):
+    ann = {"X-Client-Id": "ann-browser-0001"}
+    ben = {"X-Client-Id": "ben-browser-0002"}
+    res = client.post("/ingest/text", json={"text": DOC, "title": "Ann's notes"}, headers=ann)
+    assert res.status_code == 200
+
+    assert client.get("/api/documents", headers=ann).json()["documents"][0]["title"] == "Ann's notes"
+    assert client.get("/api/documents", headers=ben).json() == {"documents": []}
+
+    res = client.post("/chat", json={"message": "traffic project"}, headers=ben)
+    assert res.status_code == 409  # Ben never sees Ann's document
+    assert client.post("/chat", json={"message": "traffic project"}, headers=ann).status_code == 200
+
+
+def test_document_survives_a_restart(client, llm):
+    from app.retrieval.library import library
+
+    owner = {"X-Client-Id": "restart-browser-01"}
+    client.post("/ingest/text", json={"text": DOC, "title": "Kept"}, headers=owner)
+    library.reset()  # what a restart does to memory; the files stay
+
+    assert client.get("/api/documents", headers=owner).json()["documents"][0]["title"] == "Kept"
+    res = client.post("/chat", json={"message": "who built the water project"}, headers=owner)
+    assert res.status_code == 200
+    assert "reservoir" in llm.calls_for("voice assistant")[-1]["messages"][-1]["content"]
+
+
+def test_delete_document(client, loaded):
+    assert client.delete(f"/api/documents/{loaded['id']}").json() == {"documents": []}
+    assert client.post("/chat", json={"message": "hi"}).status_code == 409
+    assert client.delete(f"/api/documents/{loaded['id']}").status_code == 404
+
+
+def test_cannot_delete_someone_elses_document(client, loaded):
+    res = client.delete(f"/api/documents/{loaded['id']}", headers={"X-Client-Id": "intruder-00001"})
+    assert res.status_code == 404
+    assert len(client.get("/api/documents").json()["documents"]) == 1
+
+
+def test_delete_rejects_odd_ids(client):
+    assert client.delete("/api/documents/..evil..").status_code == 404
+
+
+def test_invalid_client_header(client):
+    res = client.get("/api/documents", headers={"X-Client-Id": "../../etc"})
+    assert res.status_code == 400
 
 
 def test_invalid_session_header(client, loaded):
