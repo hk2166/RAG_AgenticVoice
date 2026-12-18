@@ -4,6 +4,8 @@ Answer generation: retrieved passages + conversation history -> spoken answer.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from app.config import settings
 from app.llm.client import complete
 from app.llm.memory import ConversationStore, Turn
@@ -28,6 +30,22 @@ conversations = ConversationStore(
 )
 
 
+@dataclass(frozen=True)
+class Answer:
+    text: str
+    # The passages the answer was written from, in the order the model saw them,
+    # so ``sources[0]`` is the passage the prompt numbered 1.
+    sources: list[Hit]
+
+
+def sources_payload(hits: list[Hit]) -> list[dict]:
+    """JSON-ready sources; ``id`` matches the passage number in the prompt."""
+    return [
+        {"id": i, "text": hit.chunk, "score": round(hit.score, 4)}
+        for i, hit in enumerate(hits, start=1)
+    ]
+
+
 def _build_messages(question: str, hits: list[Hit], history: list[Turn]) -> list[dict]:
     messages: list[dict] = []
     for turn in history:
@@ -46,7 +64,7 @@ def _build_messages(question: str, hits: list[Hit], history: list[Turn]) -> list
     return messages
 
 
-async def generate_answer(question: str, session_id: str) -> str:
+async def generate_answer(question: str, session_id: str) -> Answer:
     """Full RAG step for one question within one browser session."""
     history = conversations.get(session_id)
     hits = await retrieve(question, history)
@@ -60,4 +78,4 @@ async def generate_answer(question: str, session_id: str) -> str:
 
     # History keeps the bare question, not the passages, so later prompts stay small.
     conversations.add(session_id, question, answer)
-    return answer
+    return Answer(text=answer, sources=hits)

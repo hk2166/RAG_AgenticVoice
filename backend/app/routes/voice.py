@@ -8,7 +8,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.llm.generate import generate_answer
+from app.llm.generate import generate_answer, sources_payload
 from app.routes.deps import read_upload, session_id
 from app.stt.transcribe import transcribe_audio
 from app.tts.synthesize import text_to_speech
@@ -36,15 +36,18 @@ async def _transcribe_upload(audio: UploadFile) -> str:
 
 @router.post("/chat")
 async def chat_query(req: ChatRequest, sid: str = Depends(session_id)):
-    """Text question in, text answer out (plus base64 MP3 when ``tts`` is true)."""
+    """
+    Text question in, text answer out, with the passages it was written from
+    (plus base64 MP3 when ``tts`` is true).
+    """
     message = req.message.strip()
     if not message:
         raise HTTPException(status_code=400, detail="Message is empty.")
 
     answer = await generate_answer(message, sid)
-    result = {"question": message, "answer": answer}
+    result = {"question": message, "answer": answer.text, "sources": sources_payload(answer.sources)}
     if req.tts:
-        result["audio_base64"] = base64.b64encode(await text_to_speech(answer)).decode("ascii")
+        result["audio_base64"] = base64.b64encode(await text_to_speech(answer.text)).decode("ascii")
     return result
 
 
@@ -52,7 +55,7 @@ async def chat_query(req: ChatRequest, sid: str = Depends(session_id)):
 async def voice_query(audio: UploadFile = File(...), sid: str = Depends(session_id)):
     """Full voice pipeline: audio in, MP3 answer out. Text travels in response headers."""
     question = await _transcribe_upload(audio)
-    answer = await generate_answer(question, sid)
+    answer = (await generate_answer(question, sid)).text
     speech = await text_to_speech(answer)
     return Response(
         content=speech,

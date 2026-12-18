@@ -26,9 +26,20 @@ export interface DocumentStatus extends DocumentInfo {
   loaded: boolean
 }
 
+/** A passage from the document that an answer was written from. */
+export interface Source {
+  /** 1-based, in the order the model saw the passages. */
+  id: number
+  text: string
+  /** Vector similarity to the search query, roughly 0 to 1. */
+  score: number
+  page?: number
+}
+
 export interface ChatReply {
   question: string
   answer: string
+  sources?: Source[]
   /** Base64 MP3 of the answer, present when speech was requested. */
   audio_base64?: string
 }

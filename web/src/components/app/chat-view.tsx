@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { ArrowUp, AudioLines, FileSearch, Mic, RotateCcw, Square } from "lucide-react"
 
+import { SourceChips } from "@/components/app/source-chips"
 import { Button } from "@/components/ui/button"
 import {
   Conversation,
@@ -73,6 +74,7 @@ function ChatBubble({ message }: { message: ChatMessage }) {
             </Suspense>
           )}
         </MessageContent>
+        {!isUser && message.sources && <SourceChips sources={message.sources} />}
         <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
           {message.via === "voice" && isUser && (
             <span className="inline-flex items-center gap-1">

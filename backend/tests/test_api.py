@@ -66,6 +66,24 @@ def test_chat_answers_with_retrieved_context(client, loaded, llm):
     assert "cameras" in final_prompt
 
 
+def test_chat_returns_the_passages_it_answered_from(client, llm):
+    # Long enough to split into several chunks.
+    long_doc = "\n\n".join(f"The {topic} project detail. " * 40 for topic in ("traffic", "water", "solar"))
+    client.post("/ingest/text", json={"text": long_doc, "title": "Long"})
+    llm.rerank_reply = "1, 0"
+    res = client.post("/chat", json={"message": "how does the traffic project work"}, headers=ALICE)
+    sources = res.json()["sources"]
+
+    assert [s["id"] for s in sources] == [1, 2]
+    assert all(set(s) == {"id", "text", "score"} for s in sources)
+    assert all(isinstance(s["score"], float) for s in sources)
+
+    # Each source is the passage the model saw under the same number.
+    prompt = llm.calls_for("voice assistant")[-1]["messages"][-1]["content"]
+    for source in sources:
+        assert f'<passage index="{source["id"]}">\n{source["text"]}\n</passage>' in prompt
+
+
 def test_chat_with_tts_returns_audio(client, loaded):
     res = client.post("/chat", json={"message": "who built it", "tts": True}, headers=ALICE)
     assert base64.b64decode(res.json()["audio_base64"]) == b"ID3fake-mp3"
