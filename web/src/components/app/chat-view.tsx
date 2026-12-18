@@ -175,12 +175,12 @@ function EmptyState() {
           Talk to your documents.
         </h1>
         <p className="mt-4 max-w-xl text-lg text-muted-foreground">
-          Add a PDF or paste some text, then ask questions out loud or by typing. Answers come from that
+          Add a PDF, paste some text or a link, then ask questions out loud or by typing. Answers come from that
           document, and can be read back to you.
         </p>
         <ol className="mt-10 grid gap-3 sm:grid-cols-3">
           <Step n={1} icon={<FileSearch className="size-4" />} title="Add a source">
-            A text-based PDF, or anything you paste.
+            A PDF, a link to a web page, or anything you paste.
           </Step>
           <Step n={2} icon={<Mic className="size-4" />} title="Ask your question">
             Speak it, or type it.

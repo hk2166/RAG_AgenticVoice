@@ -6,6 +6,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.config import settings
+from app.ingestion.fetch_url import extract_document, fetch_url
 from app.ingestion.ingest import ingest_pdf_bytes, ingest_text
 from app.llm.generate import conversations
 from app.llm.overview import describe_document
@@ -19,12 +20,19 @@ router = APIRouter()
 _ingest_lock = asyncio.Lock()
 
 
+MIN_TEXT_CHARS = 50
+
+
 class TextIngestRequest(BaseModel):
     text: str = Field(..., max_length=2_000_000)
     title: str = Field("Pasted Text", max_length=200)
 
 
-async def _run_ingest(func, *args) -> dict:
+class URLIngestRequest(BaseModel):
+    url: str = Field(..., min_length=1, max_length=2048)
+
+
+async def _run_ingest(func, *args, **kwargs) -> dict:
     loop = asyncio.get_running_loop()
 
     def describe(text: str):
@@ -33,7 +41,7 @@ async def _run_ingest(func, *args) -> dict:
         return asyncio.run_coroutine_threadsafe(describe_document(text), loop)
 
     async with _ingest_lock:
-        result = await asyncio.to_thread(func, *args, describe)
+        result = await asyncio.to_thread(func, *args, describe=describe, **kwargs)
     # Old answers are about the previous document; don't let them leak into new ones.
     conversations.clear()
     return {"status": "success", **result}
@@ -54,9 +62,23 @@ async def ingest_document(file: UploadFile = File(...)):
 async def ingest_text_document(body: TextIngestRequest):
     """Index pasted plain text so questions can be asked about it."""
     text = body.text.strip()
-    if len(text) < 50:
-        raise HTTPException(status_code=400, detail="Text is too short to index (minimum 50 characters).")
+    if len(text) < MIN_TEXT_CHARS:
+        raise HTTPException(
+            status_code=400, detail=f"Text is too short to index (minimum {MIN_TEXT_CHARS} characters)."
+        )
     return await _run_ingest(ingest_text, text, body.title.strip() or "Pasted Text")
+
+
+@router.post("/ingest/url")
+async def ingest_url_document(body: URLIngestRequest):
+    """Fetch a web page or PDF from a link and index it. Private and local addresses are refused."""
+    page = await fetch_url(body.url, settings.max_upload_mb * 1024 * 1024)
+    doc = extract_document(page)
+    if doc.pdf is not None:
+        return await _run_ingest(ingest_pdf_bytes, doc.pdf, doc.title, url=page.url)
+    if doc.text is None or len(doc.text.strip()) < MIN_TEXT_CHARS:
+        raise HTTPException(status_code=400, detail="That page has too little readable text to index.")
+    return await _run_ingest(ingest_text, doc.text, doc.title, url=page.url)
 
 
 @router.get("/api/document")

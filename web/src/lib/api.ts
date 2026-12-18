@@ -15,8 +15,10 @@ export class ApiError extends Error {
 export interface DocumentInfo {
   /** PDF file name, for uploads. */
   filename?: string
-  /** Title, for pasted text. */
+  /** Title, for pasted text and links. */
   title?: string
+  /** Final address of a fetched link, after redirects. */
+  url?: string
   pages?: number
   characters?: number
   chunks?: number
@@ -96,6 +98,8 @@ export const api = {
 
   ingestText: (text: string, title: string) =>
     request<DocumentInfo>("/ingest/text", json({ text, title })),
+
+  ingestUrl: (url: string) => request<DocumentInfo>("/ingest/url", json({ url })),
 
   chat: (message: string, speak: boolean) =>
     request<ChatReply>("/chat", json({ message, tts: speak })),

@@ -82,6 +82,43 @@ describe("documents", () => {
     expect(document.status === "ready" && document.doc.suggestions).toBeUndefined()
   })
 
+  it("indexes a link and names it by the page title", async () => {
+    let finish!: (info: object) => void
+    vi.spyOn(api, "ingestUrl").mockReturnValue(new Promise((resolve) => (finish = resolve)))
+
+    const pending = useAppStore.getState().indexUrl("  https://example.com/solar/  ")
+    expect(api.ingestUrl).toHaveBeenCalledWith("https://example.com/solar/")
+    expect(useAppStore.getState().document).toMatchObject({
+      status: "indexing",
+      kind: "url",
+      name: "example.com/solar",
+    })
+
+    finish({ title: "Solar Notes", url: "https://example.com/solar/", chunks: 2 })
+    expect(await pending).toBe(true)
+    expect(useAppStore.getState().document).toMatchObject({
+      status: "ready",
+      doc: { name: "Solar Notes", kind: "url", url: "https://example.com/solar/" },
+    })
+  })
+
+  it("a link that can't be fetched leaves things as they were", async () => {
+    vi.spyOn(api, "ingestUrl").mockRejectedValue(new ApiError("That link points to a private address.", 400))
+    expect(await useAppStore.getState().indexUrl("http://10.0.0.1/")).toBe(false)
+    expect(useAppStore.getState().document).toEqual({ status: "empty" })
+  })
+
+  it("remembers that the loaded document came from a link", async () => {
+    useAppStore.setState({ document: { status: "checking" } })
+    vi.spyOn(api, "documentStatus").mockResolvedValue({
+      loaded: true,
+      filename: "report.pdf",
+      url: "https://example.com/report.pdf",
+    })
+    await useAppStore.getState().loadDocumentStatus()
+    expect(useAppStore.getState().document).toMatchObject({ status: "ready", doc: { kind: "url", name: "report.pdf" } })
+  })
+
   it("reads what the server already has loaded", async () => {
     useAppStore.setState({ document: { status: "checking" } })
     vi.spyOn(api, "documentStatus").mockResolvedValue({

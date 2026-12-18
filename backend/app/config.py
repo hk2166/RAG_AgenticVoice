@@ -63,6 +63,11 @@ class Settings:
     max_audio_mb: int
     max_sessions: int
 
+    # ── Fetching links (/ingest/url) ─────────────────────────
+    # Some sites (Wikipedia, for one) refuse requests whose User-Agent has no
+    # contact URL or email. Set this to include one for your deployment.
+    fetch_user_agent: str
+
     # ── Paths ────────────────────────────────────────────────
     frontend_dir: Path
 
@@ -86,6 +91,7 @@ def load_settings() -> Settings:
         max_upload_mb=_env_int("MAX_UPLOAD_MB", 20),
         max_audio_mb=_env_int("MAX_AUDIO_MB", 10),
         max_sessions=_env_int("MAX_SESSIONS", 500),
+        fetch_user_agent=_env_str("FETCH_USER_AGENT", "Mozilla/5.0 (compatible; VoiceRAG/1.1)"),
         frontend_dir=Path(_env_str("FRONTEND_DIR", str(_REPO_DIR / "web" / "dist"))),
     )
     if settings.chunk_overlap >= settings.chunk_size:

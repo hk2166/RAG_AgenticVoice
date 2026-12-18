@@ -158,8 +158,9 @@ Every setting can be overridden with an environment variable or a line in `backe
 | `RETRIEVAL_K`       | `12`                 | Candidates pulled from FAISS                                |
 | `CONTEXT_CHUNKS`    | `5`                  | Chunks kept after reranking                                 |
 | `HISTORY_TURNS`     | `3`                  | Question/answer pairs remembered per session                |
-| `MAX_UPLOAD_MB`     | `20`                 | PDF size limit                                              |
+| `MAX_UPLOAD_MB`     | `20`                 | Size limit for an uploaded PDF or a fetched link            |
 | `MAX_AUDIO_MB`      | `10`                 | Recording size limit                                        |
+| `FETCH_USER_AGENT`  | `Mozilla/5.0 (compatible; VoiceRAG/1.1)` | User-Agent for `/ingest/url`. Some sites (Wikipedia) refuse one without a contact URL or email |
 
 Setting `LLM_FAST_MODEL` to a smaller, faster Claude model is the easiest way to cut response time, since rewrite and rerank run before every answer.
 
@@ -227,6 +228,16 @@ curl -X POST http://localhost:8000/ingest/text \
      -H "Content-Type: application/json" \
      -d '{"text": "At least fifty characters of text...", "title": "Notes"}'
 ```
+
+### POST `/ingest/url`
+
+```bash
+curl -X POST http://localhost:8000/ingest/url \
+     -H "Content-Type: application/json" \
+     -d '{"url": "https://example.com/article"}'
+```
+
+Fetches a web page (its readable text), a plain-text file or a PDF, then indexes it like an upload. The response adds `url`, the final address after redirects. Only `http` and `https` links are fetched. Every address the host resolves to must be public: private, loopback, link-local and other reserved ranges are refused, and the connection is pinned to the address that was checked. Redirects are followed by hand (at most five) and each hop is checked again. The body is capped at `MAX_UPLOAD_MB` and the whole fetch at 30 seconds.
 
 ### GET `/api/document` and GET `/api/health`
 

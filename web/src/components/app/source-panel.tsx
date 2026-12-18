@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type DragEvent } from "react"
-import { FileText, FileUp, LoaderCircle, RefreshCw, TextCursorInput } from "lucide-react"
+import { FileText, FileUp, Link2, LoaderCircle, RefreshCw, TextCursorInput } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -11,15 +11,22 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { describeDocument } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { useAppStore, type LoadedDocument } from "@/store/app-store"
+import { linkLabel, normalizeLink } from "@/lib/links"
+import { useAppStore, type LoadedDocument, type SourceKind } from "@/store/app-store"
 
 const MIN_TEXT = 50
 const MAX_PDF_MB = 20
+
+const SOURCE_ICONS = { pdf: FileText, text: TextCursorInput, url: Link2 } satisfies Record<SourceKind, unknown>
 
 /** Left column: what the assistant knows about, and how it answers. */
 export function SourcePanel({ onDone }: { onDone?: () => void }) {
   const document = useAppStore((s) => s.document)
   const [replacing, setReplacing] = useState(false)
+  // Kept here, not in the form: the form unmounts while a document indexes, and
+  // a link that fails should still be there, in its tab, to fix and retry.
+  const [tab, setTab] = useState("pdf")
+  const [link, setLink] = useState("")
 
   const showForm = document.status === "empty" || (document.status === "ready" && replacing)
 
@@ -50,6 +57,10 @@ export function SourcePanel({ onDone }: { onDone?: () => void }) {
           )}
           {showForm && (
             <AddSource
+              tab={tab}
+              onTabChange={setTab}
+              link={link}
+              onLinkChange={setLink}
               onIndexed={() => {
                 setReplacing(false)
                 onDone?.()
@@ -79,7 +90,7 @@ function DocumentCard({
   replacing: boolean
   onReplace: () => void
 }) {
-  const Icon = doc.kind === "pdf" ? FileText : TextCursorInput
+  const Icon = SOURCE_ICONS[doc.kind]
   return (
     <div className="rounded-xl border bg-card p-4 shadow-xs">
       <div className="flex items-start gap-3">
@@ -91,6 +102,17 @@ function DocumentCard({
             {doc.name}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">{describeDocument(doc) || "Indexed"}</p>
+          {doc.url && (
+            <a
+              href={doc.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="mt-0.5 block truncate text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              title={doc.url}
+            >
+              {linkLabel(doc.url)}
+            </a>
+          )}
         </div>
         <Badge variant="secondary" className="gap-1.5">
           <span className="size-1.5 rounded-full bg-success" aria-hidden />
@@ -106,7 +128,13 @@ function DocumentCard({
   )
 }
 
-function IndexingCard({ name, kind }: { name: string; kind: "pdf" | "text" }) {
+const INDEXING_STEPS: Record<SourceKind, string> = {
+  pdf: "Reading pages and indexing passages…",
+  text: "Indexing passages…",
+  url: "Fetching the page and indexing passages…",
+}
+
+function IndexingCard({ name, kind }: { name: string; kind: SourceKind }) {
   return (
     <div className="rounded-xl border bg-card p-4 shadow-xs" role="status">
       <div className="flex items-center gap-3">
@@ -115,9 +143,7 @@ function IndexingCard({ name, kind }: { name: string; kind: "pdf" | "text" }) {
         </div>
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{name}</p>
-          <p className="text-xs text-muted-foreground">
-            {kind === "pdf" ? "Reading pages and indexing passages…" : "Indexing passages…"}
-          </p>
+          <p className="text-xs text-muted-foreground">{INDEXING_STEPS[kind]}</p>
         </div>
       </div>
       <div className="mt-4 h-1 overflow-hidden rounded-full bg-muted">
@@ -131,9 +157,17 @@ function SourceSkeleton() {
   return <div className="h-[5.5rem] animate-pulse rounded-xl bg-muted" aria-label="Checking for a document" />
 }
 
-function AddSource({ onIndexed }: { onIndexed: () => void }) {
+interface AddSourceProps {
+  tab: string
+  onTabChange: (tab: string) => void
+  link: string
+  onLinkChange: (link: string) => void
+  onIndexed: () => void
+}
+
+function AddSource({ tab, onTabChange, link, onLinkChange, onIndexed }: AddSourceProps) {
   return (
-    <Tabs defaultValue="pdf" className="gap-3">
+    <Tabs value={tab} onValueChange={onTabChange} className="gap-3">
       <TabsList className="w-full">
         <TabsTrigger value="pdf">
           <FileUp aria-hidden />
@@ -143,12 +177,19 @@ function AddSource({ onIndexed }: { onIndexed: () => void }) {
           <TextCursorInput aria-hidden />
           Paste text
         </TabsTrigger>
+        <TabsTrigger value="url">
+          <Link2 aria-hidden />
+          Link
+        </TabsTrigger>
       </TabsList>
       <TabsContent value="pdf">
         <PdfDropzone onIndexed={onIndexed} />
       </TabsContent>
       <TabsContent value="text">
         <TextForm onIndexed={onIndexed} />
+      </TabsContent>
+      <TabsContent value="url">
+        <LinkForm value={link} onChange={onLinkChange} onIndexed={onIndexed} />
       </TabsContent>
     </Tabs>
   )
@@ -273,6 +314,69 @@ function TextForm({ onIndexed }: { onIndexed: () => void }) {
       </div>
       <Button type="submit" className="w-full" disabled={tooShort}>
         Index text
+      </Button>
+    </form>
+  )
+}
+
+function LinkForm({
+  value,
+  onChange,
+  onIndexed,
+}: {
+  value: string
+  onChange: (value: string) => void
+  onIndexed: () => void
+}) {
+  const indexUrl = useAppStore((s) => s.indexUrl)
+  const [problem, setProblem] = useState<string | null>(null)
+  const ids = { url: useId(), hint: useId() }
+
+  return (
+    <form
+      className="space-y-3"
+      noValidate
+      onSubmit={async (e) => {
+        e.preventDefault()
+        const url = normalizeLink(value)
+        if (!url) {
+          setProblem("Enter a web address, like https://example.com/article.")
+          return
+        }
+        setProblem(null)
+        if (await indexUrl(url)) {
+          onChange("")
+          onIndexed()
+        }
+      }}
+    >
+      <div className="space-y-1.5">
+        <Label htmlFor={ids.url}>Web page or PDF link</Label>
+        <Input
+          id={ids.url}
+          type="url"
+          inputMode="url"
+          autoComplete="url"
+          value={value}
+          onChange={(e) => {
+            onChange(e.target.value)
+            setProblem(null)
+          }}
+          placeholder="https://example.com/article"
+          aria-describedby={ids.hint}
+          aria-invalid={problem ? true : undefined}
+        />
+        <p id={ids.hint} className="text-xs text-muted-foreground">
+          The page's text is read once and indexed. Public sites only.
+        </p>
+      </div>
+      {problem && (
+        <p className="text-xs text-destructive" role="alert">
+          {problem}
+        </p>
+      )}
+      <Button type="submit" className="w-full" disabled={!value.trim()}>
+        Fetch and index
       </Button>
     </form>
   )

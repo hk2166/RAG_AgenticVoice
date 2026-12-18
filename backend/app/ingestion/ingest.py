@@ -91,10 +91,16 @@ def _index_text(text: str, meta: dict, describe: Describe | None = None) -> dict
     return {**meta, "characters": len(text), "chunks": len(chunks), "dim": EMBEDDING_DIM}
 
 
+def _source(meta: dict, url: str | None) -> dict:
+    """Remember the link a document came from, when it came from one."""
+    return {**meta, "url": url} if url else meta
+
+
 def ingest_pdf_bytes(
     pdf_bytes: bytes,
     filename: str = "document.pdf",
     describe: Describe | None = None,
+    url: str | None = None,
 ) -> dict:
     try:
         reader = PdfReader(io.BytesIO(pdf_bytes))
@@ -107,8 +113,13 @@ def ingest_pdf_bytes(
         raise IngestionError(
             "No text could be extracted. The PDF may be scanned images; try pasting the text instead."
         )
-    return _index_text(text, {"filename": filename, "pages": len(pages)}, describe)
+    return _index_text(text, _source({"filename": filename, "pages": len(pages)}, url), describe)
 
 
-def ingest_text(text: str, title: str = "Pasted Text", describe: Describe | None = None) -> dict:
-    return _index_text(text, {"title": title}, describe)
+def ingest_text(
+    text: str,
+    title: str = "Pasted Text",
+    describe: Describe | None = None,
+    url: str | None = None,
+) -> dict:
+    return _index_text(text, _source({"title": title}, url), describe)

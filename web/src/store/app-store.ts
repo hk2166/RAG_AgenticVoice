@@ -7,9 +7,10 @@ import { persist } from "zustand/middleware"
 
 import { api, base64ToBlob, resetSession, type DocumentInfo } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
+import { linkLabel } from "@/lib/links"
 import { micRecorder } from "@/lib/recorder"
 
-export type SourceKind = "pdf" | "text"
+export type SourceKind = "pdf" | "text" | "url"
 
 export interface LoadedDocument {
   name: string
@@ -19,6 +20,8 @@ export interface LoadedDocument {
   chunks?: number
   summary?: string
   suggestions?: string[]
+  /** Where a fetched link ended up. */
+  url?: string
 }
 
 /** Where the knowledge source is. Exactly one of these at a time. */
@@ -53,6 +56,7 @@ interface AppState extends Settings {
   loadDocumentStatus(): Promise<void>
   indexPdf(file: File): Promise<boolean>
   indexText(text: string, title: string): Promise<boolean>
+  indexUrl(url: string): Promise<boolean>
   ask(question: string, via?: ChatMessage["via"]): Promise<void>
   retry(messageId: string): Promise<void>
   /** The one voice control: start listening, send what was said, or interrupt speech. */
@@ -77,7 +81,14 @@ function toLoaded(info: DocumentInfo, kind: SourceKind, fallbackName: string): L
     chunks: info.chunks,
     summary: info.summary || undefined,
     suggestions: info.suggestions?.length ? info.suggestions : undefined,
+    url: info.url,
   }
+}
+
+/** What a document's source was, from what the server reports about it. */
+function kindOf(info: DocumentInfo): SourceKind {
+  if (info.url) return "url"
+  return info.filename ? "pdf" : "text"
 }
 
 function errorMessage(error: unknown): string {
@@ -101,8 +112,9 @@ export const useAppStore = create<AppState>()(
         try {
           const info = await run()
           // The server forgets the old conversation when the document changes; so do we.
-          set({ document: { status: "ready", doc: toLoaded(info, kind, name) }, messages: [] })
-          toast.success(`${name} is ready`)
+          const doc = toLoaded(info, kind, name)
+          set({ document: { status: "ready", doc }, messages: [] })
+          toast.success(`${doc.name} is ready`)
           return true
         } catch (error) {
           set({ document: previous ? { status: "ready", doc: previous } : { status: "empty" } })
@@ -123,7 +135,7 @@ export const useAppStore = create<AppState>()(
             if (get().document.status !== "checking") return
             set({
               document: status.loaded
-                ? { status: "ready", doc: toLoaded(status, status.filename ? "pdf" : "text", "Document") }
+                ? { status: "ready", doc: toLoaded(status, kindOf(status), "Document") }
                 : { status: "empty" },
             })
           } catch (error) {
@@ -137,6 +149,11 @@ export const useAppStore = create<AppState>()(
         indexText: (text, title) => {
           const name = title.trim() || "Pasted text"
           return index("text", name, () => api.ingestText(text, name))
+        },
+
+        indexUrl: (url) => {
+          const link = url.trim()
+          return index("url", linkLabel(link), () => api.ingestUrl(link))
         },
 
         async ask(question, via = "text") {
