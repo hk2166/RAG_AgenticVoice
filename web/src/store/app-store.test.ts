@@ -213,6 +213,20 @@ describe("asking", () => {
     expect(phase).toBe("idle")
   })
 
+  it("keeps the sources on the answer", async () => {
+    const sources = [
+      { id: 1, text: "Passage one", score: 0.8 },
+      { id: 2, text: "Passage two", score: 0.5, page: 3 },
+    ]
+    vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A", sources })
+
+    await useAppStore.getState().ask("Q")
+
+    const [question, answer] = useAppStore.getState().messages
+    expect(question.sources).toBeUndefined()
+    expect(answer.sources).toEqual(sources)
+  })
+
   it("asks only the documents that are switched on", async () => {
     useAppStore.setState({ documents: [notes, garden], excluded: [notes.id] })
     const chat = vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A" })

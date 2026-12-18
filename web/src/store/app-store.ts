@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
-import { ApiError, api, base64ToBlob, resetSession, type DocumentInfo, type SpeechModel } from "@/lib/api"
+import { ApiError, api, base64ToBlob, resetSession, type DocumentInfo, type Source, type SpeechModel } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
 import { micRecorder } from "@/lib/recorder"
 import { sourceCache, type SavedSource } from "@/lib/source-cache"
@@ -40,6 +40,8 @@ export interface ChatMessage {
   via: "text" | "voice"
   /** Set on a user message whose answer failed, so it can be retried. */
   error?: string
+  /** On an assistant message: the passages the answer was written from. */
+  sources?: Source[]
 }
 
 interface Settings {
@@ -256,7 +258,14 @@ export const useAppStore = create<AppState>()(
             set((s) => ({
               messages: [
                 ...s.messages,
-                { id: newId(), role: "assistant", text: reply.answer, createdAt: Date.now(), via },
+                {
+                  id: newId(),
+                  role: "assistant",
+                  text: reply.answer,
+                  createdAt: Date.now(),
+                  via,
+                  sources: reply.sources ?? [],
+                },
               ],
             }))
             if (speak && reply.audio_base64 && get().phase === "thinking") {

@@ -190,7 +190,9 @@ curl -X POST http://localhost:8000/chat \
      -d '{"message": "What is the traffic project?", "tts": false}'
 ```
 
-Returns `{"question": "...", "answer": "..."}`, plus `audio_base64` (MP3) when `tts` is true. Add `"documents": ["<id>", ...]` to answer from only those documents. Returns 409 if there is no document to answer from.
+Returns `{"question": "...", "answer": "...", "sources": [...]}`, plus `audio_base64` (MP3) when `tts` is true. Add `"documents": ["<id>", ...]` to answer from only those documents. Returns 409 if there is no document to answer from.
+
+`sources` lists the passages the answer was written from, as `{"id": 1, "text": "...", "score": 0.62, "document": "notes.pdf"}`. `id` is the number the passage had in the prompt, `score` is its cosine similarity to the search query, and `document` names the document it came from.
 
 ### POST `/voice/text`
 

@@ -29,9 +29,22 @@ export interface DocumentList {
   documents: DocumentInfo[]
 }
 
+/** A passage from the document that an answer was written from. */
+export interface Source {
+  /** 1-based, in the order the model saw the passages. */
+  id: number
+  text: string
+  /** Vector similarity to the search query, roughly 0 to 1. */
+  score: number
+  /** Name of the document the passage came from. */
+  document?: string
+  page?: number
+}
+
 export interface ChatReply {
   question: string
   answer: string
+  sources?: Source[]
   /** Base64 MP3 of the answer, present when speech was requested. */
   audio_base64?: string
 }
