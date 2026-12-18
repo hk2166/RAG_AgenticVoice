@@ -150,7 +150,7 @@ Every setting can be overridden with an environment variable or a line in `backe
 | `GEMINI_API_KEY`    | none, required       | Speech-to-text                                              |
 | `GROQ_API_KEY`      | none, optional       | Speech-to-text fallback                                     |
 | `LLM_MODEL`         | `claude-opus-4-8`    | Model that writes the spoken answer                         |
-| `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for query rewrite and rerank, both on the hot path    |
+| `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for query rewrite, rerank and document summaries      |
 | `STT_MODEL`         | `gemini-2.5-flash`   | Gemini transcription model                                  |
 | `TTS_VOICE`         | `en-IN-NeerjaNeural` | Any Edge-TTS voice name                                     |
 | `CHUNK_SIZE`        | `800`                | Characters per chunk                                        |
@@ -209,8 +209,14 @@ curl -X POST http://localhost:8000/ingest -F "file=@resume.pdf"
 ```
 
 ```json
-{ "status": "success", "filename": "resume.pdf", "pages": 2, "characters": 5120, "chunks": 8, "dim": 384 }
+{
+  "status": "success", "filename": "resume.pdf", "pages": 2, "characters": 5120, "chunks": 8, "dim": 384,
+  "summary": "A two-page resume for a backend engineer. It lists ...",
+  "suggestions": ["Which languages are listed?", "Where was the 2023 role?", "..."]
+}
 ```
+
+`summary` (two sentences) and `suggestions` (three or four questions) come from one call to `LLM_FAST_MODEL` that runs while the document is embedded. If that call fails, the document is still indexed and both fields are empty. `/ingest/text` and `/api/document` return them too.
 
 Scanned PDFs with no text layer are rejected with an explanation; paste the text instead.
 

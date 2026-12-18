@@ -17,7 +17,8 @@ import { selectBusy, useAppStore, type ChatMessage } from "@/store/app-store"
 // plain text until it arrives.
 const Response = lazy(() => import("@/components/ui/response").then((m) => ({ default: m.Response })))
 
-const SUGGESTIONS = [
+/** Used when the server couldn't suggest questions for this document. */
+const GENERIC_SUGGESTIONS = [
   "Summarize this in five bullet points",
   "What are the key numbers or dates?",
   "What should I read first?",
@@ -150,7 +151,7 @@ function EmptyState() {
             Ask anything about it. Type below, or press the mic and just say it.
           </p>
           <div className="mt-8 grid gap-2 sm:grid-cols-2">
-            {SUGGESTIONS.map((question) => (
+            {(document.doc.suggestions ?? GENERIC_SUGGESTIONS).map((question) => (
               <button
                 key={question}
                 type="button"

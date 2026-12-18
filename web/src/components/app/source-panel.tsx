@@ -97,6 +97,7 @@ function DocumentCard({
           Ready
         </Badge>
       </div>
+      {doc.summary && <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{doc.summary}</p>}
       <Button variant="ghost" size="sm" className="mt-3 -ml-2 text-muted-foreground" onClick={onReplace}>
         <RefreshCw aria-hidden />
         {replacing ? "Keep this document" : "Replace document"}

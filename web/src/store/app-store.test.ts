@@ -54,15 +54,55 @@ describe("documents", () => {
     expect(useAppStore.getState().document).toEqual(ready)
   })
 
+  it("keeps the summary and suggested questions the server wrote", async () => {
+    vi.spyOn(api, "ingestText").mockResolvedValue({
+      title: "Notes",
+      summary: "Meeting notes. They cover the budget.",
+      suggestions: ["What was the budget?", "Who attended?"],
+    })
+
+    await useAppStore.getState().indexText("x".repeat(60), "Notes")
+
+    expect(useAppStore.getState().document).toMatchObject({
+      status: "ready",
+      doc: {
+        summary: "Meeting notes. They cover the budget.",
+        suggestions: ["What was the budget?", "Who attended?"],
+      },
+    })
+  })
+
+  it("leaves the overview out when the server couldn't write one", async () => {
+    vi.spyOn(api, "ingestText").mockResolvedValue({ title: "Notes", summary: "", suggestions: [] })
+
+    await useAppStore.getState().indexText("x".repeat(60), "Notes")
+
+    const { document } = useAppStore.getState()
+    expect(document.status === "ready" && document.doc.summary).toBeUndefined()
+    expect(document.status === "ready" && document.doc.suggestions).toBeUndefined()
+  })
+
   it("reads what the server already has loaded", async () => {
     useAppStore.setState({ document: { status: "checking" } })
-    vi.spyOn(api, "documentStatus").mockResolvedValue({ loaded: true, filename: "a.pdf", pages: 4 })
+    vi.spyOn(api, "documentStatus").mockResolvedValue({
+      loaded: true,
+      filename: "a.pdf",
+      pages: 4,
+      summary: "A short report.",
+      suggestions: ["What is it about?"],
+    })
 
     await useAppStore.getState().loadDocumentStatus()
 
     expect(useAppStore.getState().document).toMatchObject({
       status: "ready",
-      doc: { name: "a.pdf", kind: "pdf", pages: 4 },
+      doc: {
+        name: "a.pdf",
+        kind: "pdf",
+        pages: 4,
+        summary: "A short report.",
+        suggestions: ["What is it about?"],
+      },
     })
   })
 })

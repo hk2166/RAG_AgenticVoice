@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.config import settings
 from app.ingestion.ingest import ingest_pdf_bytes, ingest_text
 from app.llm.generate import conversations
+from app.llm.overview import describe_document
 from app.retrieval.store import store
 from app.routes.deps import read_upload
 
@@ -24,8 +25,15 @@ class TextIngestRequest(BaseModel):
 
 
 async def _run_ingest(func, *args) -> dict:
+    loop = asyncio.get_running_loop()
+
+    def describe(text: str):
+        # Called from the ingest thread: run the overview on the event loop,
+        # alongside the embedding, and hand back a Future for its result.
+        return asyncio.run_coroutine_threadsafe(describe_document(text), loop)
+
     async with _ingest_lock:
-        result = await asyncio.to_thread(func, *args)
+        result = await asyncio.to_thread(func, *args, describe)
     # Old answers are about the previous document; don't let them leak into new ones.
     conversations.clear()
     return {"status": "success", **result}

@@ -2,6 +2,10 @@
 Document ingestion: extract text, split it into chunks, embed, and index.
 
 PDF and pasted text share one pipeline (``_index_text``).
+
+Callers may pass ``describe``: given the cleaned text, it starts work (the
+document overview) and returns a Future. The work runs while the chunks are
+embedded, and its result is merged into the document's meta.
 """
 
 from __future__ import annotations
@@ -10,6 +14,8 @@ import io
 import logging
 import re
 import time
+from collections.abc import Callable
+from concurrent.futures import Future
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
@@ -51,14 +57,28 @@ def split_text(text: str) -> list[str]:
     return [c.strip() for c in splitter.split_text(text) if c.strip()]
 
 
-def _index_text(text: str, meta: dict) -> dict:
+Describe = Callable[[str], "Future[dict]"]
+
+
+def _index_text(text: str, meta: dict, describe: Describe | None = None) -> dict:
     text = clean_text(text)
     if not text:
         raise IngestionError("No readable text was found in this document.")
 
     started = time.perf_counter()
-    chunks = split_text(text)
-    vectors = embed_texts(chunks)
+    pending = describe(text) if describe else None
+    try:
+        chunks = split_text(text)
+        vectors = embed_texts(chunks)
+    except BaseException:
+        if pending is not None:
+            pending.cancel()
+        raise
+    if pending is not None:
+        try:
+            meta = {**meta, **pending.result()}
+        except Exception:
+            logger.warning("Document overview failed; indexing without it", exc_info=True)
     store.replace(chunks, vectors, meta)
 
     logger.info(
@@ -71,7 +91,11 @@ def _index_text(text: str, meta: dict) -> dict:
     return {**meta, "characters": len(text), "chunks": len(chunks), "dim": EMBEDDING_DIM}
 
 
-def ingest_pdf_bytes(pdf_bytes: bytes, filename: str = "document.pdf") -> dict:
+def ingest_pdf_bytes(
+    pdf_bytes: bytes,
+    filename: str = "document.pdf",
+    describe: Describe | None = None,
+) -> dict:
     try:
         reader = PdfReader(io.BytesIO(pdf_bytes))
         pages = [page.extract_text() or "" for page in reader.pages]
@@ -83,8 +107,8 @@ def ingest_pdf_bytes(pdf_bytes: bytes, filename: str = "document.pdf") -> dict:
         raise IngestionError(
             "No text could be extracted. The PDF may be scanned images; try pasting the text instead."
         )
-    return _index_text(text, {"filename": filename, "pages": len(pages)})
+    return _index_text(text, {"filename": filename, "pages": len(pages)}, describe)
 
 
-def ingest_text(text: str, title: str = "Pasted Text") -> dict:
-    return _index_text(text, {"title": title})
+def ingest_text(text: str, title: str = "Pasted Text", describe: Describe | None = None) -> dict:
+    return _index_text(text, {"title": title}, describe)

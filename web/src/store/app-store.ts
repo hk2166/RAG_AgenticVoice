@@ -17,6 +17,8 @@ export interface LoadedDocument {
   pages?: number
   characters?: number
   chunks?: number
+  summary?: string
+  suggestions?: string[]
 }
 
 /** Where the knowledge source is. Exactly one of these at a time. */
@@ -73,6 +75,8 @@ function toLoaded(info: DocumentInfo, kind: SourceKind, fallbackName: string): L
     pages: info.pages,
     characters: info.characters,
     chunks: info.chunks,
+    summary: info.summary || undefined,
+    suggestions: info.suggestions?.length ? info.suggestions : undefined,
   }
 }
 

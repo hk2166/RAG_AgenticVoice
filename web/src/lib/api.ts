@@ -20,6 +20,10 @@ export interface DocumentInfo {
   pages?: number
   characters?: number
   chunks?: number
+  /** Two-sentence overview. Empty when the server couldn't write one. */
+  summary?: string
+  /** Questions this document can answer. Empty when the server couldn't write them. */
+  suggestions?: string[]
 }
 
 export interface DocumentStatus extends DocumentInfo {
