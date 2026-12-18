@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from app.llm.client import LLMError
 from app.retrieval.store import NoDocumentLoaded
-from app.routes.deps import session_id
+from app.routes.deps import client_id, session_id
 from app.routes.voice import ChatRequest
 from app.streaming import answer_events
 
@@ -43,7 +43,11 @@ async def _ndjson(first: dict[str, Any], rest: AsyncIterator[dict[str, Any]]) ->
 
 
 @router.post("/chat/stream")
-async def chat_stream(req: ChatRequest, sid: str = Depends(session_id)):
+async def chat_stream(
+    req: ChatRequest,
+    sid: str = Depends(session_id),
+    owner: str = Depends(client_id),
+):
     """
     Text question in, newline-delimited JSON events out: the answer as it is
     written, then its sources, with one MP3 clip per sentence when ``tts`` is
@@ -55,7 +59,7 @@ async def chat_stream(req: ChatRequest, sid: str = Depends(session_id)):
 
     # A voice choice is optional on the request; fall back to the default voice.
     voice = getattr(req, "voice", None)
-    events = answer_events(message, sid, speak=req.tts, voice=voice)
+    events = answer_events(message, sid, owner, doc_ids=req.documents, speak=req.tts, voice=voice)
     # Wait for the first event before answering, so that errors before any text
     # (no document, a bad API key) still get a proper status code and JSON body.
     first = await anext(events)
