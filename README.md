@@ -2,7 +2,7 @@
 
 Ask questions about a document out loud and hear the answer. Upload a PDF (or paste text), press the mic, and the agent transcribes your question, finds the relevant passages, answers with Claude, and speaks the answer back.
 
-**Pipeline:** speech-to-text (Gemini, Groq Whisper fallback) → query rewrite → local embeddings + FAISS → rerank → Claude answer → Edge-TTS
+**Pipeline:** speech-to-text (Gemini, Groq Whisper fallback) → Claude answers, searching the document as often as it needs (local embeddings + FAISS → rerank) → Edge-TTS, sentence by sentence
 
 ---
 
@@ -12,7 +12,7 @@ Ask questions about a document out loud and hear the answer. Upload a PDF (or pa
 | -------------- | ---------------------------------------------------------------- |
 | Backend API    | FastAPI + Uvicorn (fully async)                                  |
 | Speech-to-text | Gemini 2.5 Flash, Groq `whisper-large-v3` fallback               |
-| LLM            | Anthropic Claude (answer, query rewrite, rerank)                 |
+| LLM            | Anthropic Claude (answer with a search tool, rerank)             |
 | Embeddings     | fastembed (ONNX) `all-MiniLM-L6-v2`, 384 dims, no PyTorch        |
 | Vector search  | FAISS `IndexFlatIP` on normalised vectors (cosine similarity)    |
 | Text-to-speech | Edge-TTS, voice configurable (default `en-IN-NeerjaNeural`)      |
@@ -30,11 +30,11 @@ flowchart TD
     C -->|transcript| D[POST /chat/stream<br/>with X-Session-Id]
 
     subgraph RAG [app/llm/generate.py]
-        D --> E[Query rewrite<br/>uses this session's recent turns<br/>to resolve 'the second one']
-        E --> F[Embed query locally]
+        D --> I[Claude, streamed<br/>history as real chat turns<br/>has a search_document tool]
+        I -->|"search_document(query)<br/>up to 4 per question"| F[Embed query locally]
         F --> G[FAISS top 12 candidates]
         G --> H[Claude rerank<br/>keep best 5]
-        H --> I[Claude answer, streamed<br/>history as real chat turns<br/>passages in document tags]
+        H -->|numbered passages| I
     end
 
     I -->|text as it is written| K([Browser shows answer])
@@ -55,7 +55,9 @@ Design notes:
 
 - **Conversation memory is per browser tab.** The page sends a random `X-Session-Id`. Each session keeps its last 3 question/answer pairs, so visitors never see each other's history.
 - **The document is shared and in memory.** It is cleared on restart, and uploading a new one replaces it for everyone and resets all conversation history.
-- **Reranking trims context.** FAISS returns 12 candidates; Claude keeps the 5 most relevant, so the answer prompt stays short and on topic.
+- **Claude decides what to search for.** It writes its own queries from the question and the conversation (so "the other one" becomes a real query), splits multi-part questions into several searches that run in parallel, and searches again when the first passages miss. After `MAX_SEARCHES` searches the tool is switched off and it has to answer.
+- **Reranking trims context.** Each search pulls 12 FAISS candidates and Claude keeps the 5 most relevant, so tool results stay short and on topic.
+- **Sources are every passage Claude read.** Passages are numbered once across all searches, and the same numbers come back as the answer's sources.
 - **Every failure has a readable message.** API errors come back as `{"error": "..."}` and the UI shows them as toasts.
 
 ---
@@ -71,7 +73,7 @@ backend/
 │   ├── ingestion/ingest.py        # PDF/text → chunks → vectors → store
 │   ├── retrieval/
 │   │   ├── store.py               # In-memory FAISS document store
-│   │   └── retrieve.py            # rewrite → vector search → rerank
+│   │   └── retrieve.py            # search_document: vector search → rerank
 │   ├── improved_query/query_rewrite.py
 │   ├── query_ranker/rerank.py
 │   ├── llm/
@@ -151,18 +153,19 @@ Every setting can be overridden with an environment variable or a line in `backe
 | `GEMINI_API_KEY`    | none, required       | Speech-to-text                                              |
 | `GROQ_API_KEY`      | none, optional       | Speech-to-text fallback                                     |
 | `LLM_MODEL`         | `claude-opus-4-8`    | Model that writes the spoken answer                         |
-| `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for query rewrite and rerank, both on the hot path    |
+| `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for reranking, on the hot path of every search        |
 | `STT_MODEL`         | `gemini-2.5-flash`   | Gemini transcription model                                  |
 | `TTS_VOICE`         | `en-IN-NeerjaNeural` | Any Edge-TTS voice name                                     |
 | `CHUNK_SIZE`        | `800`                | Characters per chunk                                        |
 | `CHUNK_OVERLAP`     | `120`                | Characters shared between neighbouring chunks               |
 | `RETRIEVAL_K`       | `12`                 | Candidates pulled from FAISS                                |
 | `CONTEXT_CHUNKS`    | `5`                  | Chunks kept after reranking                                 |
+| `MAX_SEARCHES`      | `4`                  | Document searches Claude may run for one question           |
 | `HISTORY_TURNS`     | `3`                  | Question/answer pairs remembered per session                |
 | `MAX_UPLOAD_MB`     | `20`                 | PDF size limit                                              |
 | `MAX_AUDIO_MB`      | `10`                 | Recording size limit                                        |
 
-Setting `LLM_FAST_MODEL` to a smaller, faster Claude model is the easiest way to cut response time, since rewrite and rerank run before every answer.
+Setting `LLM_FAST_MODEL` to a smaller, faster Claude model is the easiest way to cut response time, since a rerank runs inside every search.
 
 ---
 

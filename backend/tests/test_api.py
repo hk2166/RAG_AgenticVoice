@@ -60,10 +60,10 @@ def test_chat_answers_with_retrieved_context(client, loaded, llm):
     assert res.status_code == 200
     assert res.json()["answer"] == "Here is the answer."
 
-    answer_call = llm.calls_for("voice assistant")[-1]
-    final_prompt = answer_call["messages"][-1]["content"]
-    assert "<document>" in final_prompt
-    assert "cameras" in final_prompt
+    [result] = llm.tool_results()
+    assert result["tool_use_id"] == "toolu_0_0"
+    assert "<passage" in result["content"]
+    assert "cameras" in result["content"]
 
 
 def test_chat_returns_the_passages_it_answered_from(client, llm):
@@ -79,9 +79,9 @@ def test_chat_returns_the_passages_it_answered_from(client, llm):
     assert all(isinstance(s["score"], float) for s in sources)
 
     # Each source is the passage the model saw under the same number.
-    prompt = llm.calls_for("voice assistant")[-1]["messages"][-1]["content"]
+    [result] = llm.tool_results()
     for source in sources:
-        assert f'<passage index="{source["id"]}">\n{source["text"]}\n</passage>' in prompt
+        assert f'<passage id="{source["id"]}">\n{source["text"]}\n</passage>' in result["content"]
 
 
 def test_chat_with_tts_returns_audio(client, loaded):
@@ -93,12 +93,12 @@ def test_history_is_per_session(client, loaded, llm):
     client.post("/chat", json={"message": "alice secret question"}, headers=ALICE)
     client.post("/chat", json={"message": "bob question"}, headers=BOB)
 
-    bob_messages = llm.calls_for("voice assistant")[-1]["messages"]
+    bob_messages = llm.questions()[-1]["messages"]
     assert len(bob_messages) == 1  # no history leaked from Alice
     assert "alice secret" not in str(bob_messages)
 
     client.post("/chat", json={"message": "follow up"}, headers=ALICE)
-    alice_messages = llm.calls_for("voice assistant")[-1]["messages"]
+    alice_messages = llm.questions()[-1]["messages"]
     assert alice_messages[0] == {"role": "user", "content": "alice secret question"}
     assert alice_messages[1]["role"] == "assistant"
 
@@ -107,7 +107,7 @@ def test_new_document_clears_history(client, loaded, llm):
     client.post("/chat", json={"message": "first"}, headers=ALICE)
     client.post("/ingest/text", json={"text": DOC + " Extra sentence for a new document."})
     client.post("/chat", json={"message": "second"}, headers=ALICE)
-    assert len(llm.calls_for("voice assistant")[-1]["messages"]) == 1
+    assert len(llm.questions()[-1]["messages"]) == 1
 
 
 def test_invalid_session_header(client, loaded):

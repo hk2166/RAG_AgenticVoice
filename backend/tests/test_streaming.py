@@ -127,7 +127,7 @@ def test_a_failed_sentence_is_skipped(client, loaded, llm, monkeypatch):
 def test_stream_records_history(client, loaded, llm):
     stream(client)
     stream(client)
-    messages = llm.calls_for("voice assistant")[-1]["messages"]
+    messages = llm.questions()[-1]["messages"]
     assert messages[0] == {"role": "user", "content": "how does it work"}
     assert messages[1] == {"role": "assistant", "content": "Here is the answer."}
 
