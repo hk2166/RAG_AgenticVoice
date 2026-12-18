@@ -53,8 +53,8 @@ class Settings:
     # ── Models ───────────────────────────────────────────────
     # Model that writes the spoken answer.
     llm_model: str
-    # Model for the two small helper calls (query rewrite + rerank). They sit on
-    # the critical path of every question, so a faster model here cuts latency.
+    # Model for the small helper calls (rerank, and query rewrite in retrieve()).
+    # They sit on the critical path of every search, so a faster model here cuts latency.
     llm_fast_model: str
     stt_model: str  # default speech-to-text model; browsers may pick another from stt_models
     stt_models: tuple[str, ...]  # Gemini models offered in the app's settings
@@ -66,6 +66,7 @@ class Settings:
     chunk_overlap: int
     retrieval_k: int  # candidates pulled from FAISS
     context_chunks: int  # chunks kept after reranking and sent to the LLM
+    max_searches: int  # document searches Claude may run for one question
     history_turns: int  # question/answer pairs remembered per session
 
     # ── Limits ───────────────────────────────────────────────
@@ -97,6 +98,7 @@ def load_settings() -> Settings:
         chunk_overlap=_env_int("CHUNK_OVERLAP", 120),
         retrieval_k=_env_int("RETRIEVAL_K", 12),
         context_chunks=_env_int("CONTEXT_CHUNKS", 5),
+        max_searches=_env_int("MAX_SEARCHES", 4),
         history_turns=_env_int("HISTORY_TURNS", 3),
         max_upload_mb=_env_int("MAX_UPLOAD_MB", 20),
         max_audio_mb=_env_int("MAX_AUDIO_MB", 10),
@@ -109,6 +111,8 @@ def load_settings() -> Settings:
     )
     if settings.chunk_overlap >= settings.chunk_size:
         raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
+    if settings.max_searches < 1:
+        raise ValueError("MAX_SEARCHES must be at least 1")
     if settings.context_chunks > settings.retrieval_k:
         raise ValueError("CONTEXT_CHUNKS cannot exceed RETRIEVAL_K")
     return settings

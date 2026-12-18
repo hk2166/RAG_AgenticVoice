@@ -55,29 +55,14 @@ async def complete(
     return text
 
 
-async def stream_text(
-    *,
-    model: str,
-    messages: list[dict[str, Any]],
-    max_tokens: int,
-    system: str | None = None,
-) -> AsyncIterator[str]:
-    """Send one Messages request and yield its text as the model writes it."""
-    kwargs: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "messages": messages}
-    if system:
-        kwargs["system"] = system
+async def stream_message(**request: Any) -> AsyncIterator[str | anthropic.types.Message]:
+    """
+    Stream one Messages request: yield its text as the model writes it, then
+    the complete ``Message`` (with any tool calls and the stop reason).
+    """
+    async with get_client().messages.stream(**request) as stream:
+        async for event in stream:
+            if event.type == "text" and event.text:
+                yield event.text
+        yield await stream.get_final_message()
 
-    wrote_text = False
-    async with get_client().messages.stream(**kwargs) as stream:
-        async for text in stream.text_stream:
-            if text:
-                wrote_text = True
-                yield text
-        response = await stream.get_final_message()
-
-    if response.stop_reason == "refusal":
-        raise LLMError("The model declined to answer this request.")
-    if response.stop_reason == "max_tokens":
-        logger.warning("Response from %s hit max_tokens=%d and was truncated", model, max_tokens)
-    if not wrote_text:
-        raise LLMError("The model returned an empty response.")

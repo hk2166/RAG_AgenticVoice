@@ -1,5 +1,7 @@
 """
-Retrieval pipeline: rewrite the question, vector search, rerank.
+Retrieval over one browser's documents: vector search plus rerank for one query
+(``search_document``, the tool Claude calls while answering), and the older
+fixed pipeline that rewrites the question first (``retrieve``).
 """
 
 from __future__ import annotations
@@ -27,6 +29,19 @@ def _has_documents(owner: str, doc_ids: list[str] | None) -> bool:
     return bool(ids if doc_ids is None else ids.intersection(doc_ids))
 
 
+async def require_document(owner: str, doc_ids: list[str] | None = None) -> None:
+    """Fail fast, before spending a model call, when there is nothing to search."""
+    if not await asyncio.to_thread(_has_documents, owner, doc_ids):
+        raise NoDocumentLoaded("No document is loaded. Upload a PDF or paste text first.")
+
+
+async def search_document(query: str, owner: str, doc_ids: list[str] | None = None) -> list[Hit]:
+    """The best few passages for ``query`` across the owner's chosen documents, reranked by Claude."""
+    # Embedding + FAISS are CPU-bound; keep them off the event loop.
+    hits = await asyncio.to_thread(_vector_search, owner, query, settings.retrieval_k, doc_ids)
+    return await rerank(query, hits, settings.context_chunks)
+
+
 async def retrieve(
     question: str,
     history: list[Turn],
@@ -34,13 +49,7 @@ async def retrieve(
     doc_ids: list[str] | None = None,
 ) -> list[Hit]:
     """Passages for ``question`` from the owner's documents, or only ``doc_ids`` when given."""
-    # Fail fast, before spending an LLM call on the rewrite.
-    if not await asyncio.to_thread(_has_documents, owner, doc_ids):
-        raise NoDocumentLoaded("No document is loaded. Upload a PDF or paste text first.")
-
+    await require_document(owner, doc_ids)
     query = await rewrite_query(question, history)
     logger.info("Search query: %r", query)
-
-    # Embedding + FAISS are CPU-bound; keep them off the event loop.
-    hits = await asyncio.to_thread(_vector_search, owner, query, settings.retrieval_k, doc_ids)
-    return await rerank(query, hits, settings.context_chunks)
+    return await search_document(query, owner, doc_ids)

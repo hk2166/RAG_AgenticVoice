@@ -62,10 +62,10 @@ def test_chat_answers_with_retrieved_context(client, loaded, llm):
     assert res.status_code == 200
     assert res.json()["answer"] == "Here is the answer."
 
-    answer_call = llm.calls_for("voice assistant")[-1]
-    final_prompt = answer_call["messages"][-1]["content"]
-    assert "<document>" in final_prompt
-    assert "cameras" in final_prompt
+    [result] = llm.tool_results()
+    assert result["tool_use_id"] == "toolu_0_0"
+    assert "<passage" in result["content"]
+    assert "cameras" in result["content"]
 
 
 def test_chat_returns_the_passages_it_answered_from(client, llm):
@@ -82,9 +82,9 @@ def test_chat_returns_the_passages_it_answered_from(client, llm):
     assert all(isinstance(s["score"], float) for s in sources)
 
     # Each source is the passage the model saw under the same number.
-    prompt = llm.calls_for("voice assistant")[-1]["messages"][-1]["content"]
+    [result] = llm.tool_results()
     for source in sources:
-        assert f'<passage index="{source["id"]}" document="Long">\n{source["text"]}\n</passage>' in prompt
+        assert f'<passage id="{source["id"]}" document="Long">\n{source["text"]}\n</passage>' in result["content"]
 
 
 def test_chat_with_tts_returns_audio(client, loaded):
@@ -96,12 +96,12 @@ def test_history_is_per_session(client, loaded, llm):
     client.post("/chat", json={"message": "alice secret question"}, headers=ALICE)
     client.post("/chat", json={"message": "bob question"}, headers=BOB)
 
-    bob_messages = llm.calls_for("voice assistant")[-1]["messages"]
+    bob_messages = llm.questions()[-1]["messages"]
     assert len(bob_messages) == 1  # no history leaked from Alice
     assert "alice secret" not in str(bob_messages)
 
     client.post("/chat", json={"message": "follow up"}, headers=ALICE)
-    alice_messages = llm.calls_for("voice assistant")[-1]["messages"]
+    alice_messages = llm.questions()[-1]["messages"]
     assert alice_messages[0] == {"role": "user", "content": "alice secret question"}
     assert alice_messages[1]["role"] == "assistant"
 
@@ -110,7 +110,7 @@ def test_adding_a_document_keeps_the_conversation(client, loaded, llm):
     client.post("/chat", json={"message": "first"}, headers=ALICE)
     client.post("/ingest/text", json={"text": DOC + " Extra sentence for a new document."}, headers=ALICE)
     client.post("/chat", json={"message": "second"}, headers=ALICE)
-    assert len(llm.calls_for("voice assistant")[-1]["messages"]) == 3
+    assert len(llm.questions()[-1]["messages"]) == 3  # the first question and answer, then this one
 
 
 GARDEN = (
@@ -120,7 +120,8 @@ GARDEN = (
 
 
 def _passages(llm) -> str:
-    return llm.calls_for("voice assistant")[-1]["messages"][-1]["content"]
+    """Every passage the last answer's searches returned."""
+    return "\n".join(r["content"] for r in llm.tool_results())
 
 
 def test_answers_draw_on_every_document_by_default(client, loaded, llm):
@@ -183,7 +184,7 @@ def test_document_survives_a_restart(client, llm):
     assert client.get("/api/documents", headers=owner).json()["documents"][0]["title"] == "Kept"
     res = client.post("/chat", json={"message": "who built the water project"}, headers=owner)
     assert res.status_code == 200
-    assert "reservoir" in llm.calls_for("voice assistant")[-1]["messages"][-1]["content"]
+    assert "reservoir" in _passages(llm)
 
 
 def test_delete_document(client, loaded):
