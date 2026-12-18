@@ -68,6 +68,7 @@ class Settings:
     max_audio_mb: int
     max_sessions: int
     max_loaded_documents: int  # document indexes kept in memory; the rest wait on disk
+    max_documents_per_user: int
     document_ttl_days: int  # documents unused this long are deleted (0 keeps them forever)
 
     # ── Paths ────────────────────────────────────────────────
@@ -95,6 +96,7 @@ def load_settings() -> Settings:
         max_audio_mb=_env_int("MAX_AUDIO_MB", 10),
         max_sessions=_env_int("MAX_SESSIONS", 500),
         max_loaded_documents=_env_int("MAX_LOADED_DOCUMENTS", 20),
+        max_documents_per_user=_env_int("MAX_DOCUMENTS_PER_USER", 10),
         document_ttl_days=_env_int("DOCUMENT_TTL_DAYS", 14),
         frontend_dir=Path(_env_str("FRONTEND_DIR", str(_REPO_DIR / "web" / "dist"))),
         data_dir=_optional_path(os.getenv("DATA_DIR", str(_BACKEND_DIR / "data"))),

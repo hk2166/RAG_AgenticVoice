@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
-import { api, base64ToBlob, resetSession, type DocumentInfo } from "@/lib/api"
+import { ApiError, api, base64ToBlob, resetSession, type DocumentInfo } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
 import { micRecorder } from "@/lib/recorder"
 import { sourceCache, type SavedSource } from "@/lib/source-cache"
@@ -13,6 +13,7 @@ import { sourceCache, type SavedSource } from "@/lib/source-cache"
 export type SourceKind = "pdf" | "text"
 
 export interface LoadedDocument {
+  id: string
   name: string
   kind: SourceKind
   pages?: number
@@ -20,19 +21,13 @@ export interface LoadedDocument {
   chunks?: number
 }
 
-/** Where the knowledge source is. Exactly one of these at a time. */
-export type DocumentState =
-  | { status: "checking" }
-  | { status: "empty" }
-  | {
-      status: "indexing"
-      name: string
-      kind: SourceKind
-      previous: LoadedDocument | null
-      /** Indexing again from this browser's copy, because the server lost it. */
-      restoring?: boolean
-    }
-  | { status: "ready"; doc: LoadedDocument }
+/** A document being split and embedded on the server. One at a time. */
+export interface IndexingJob {
+  name: string
+  kind: SourceKind
+  /** Indexing again from this browser's copy, because the server lost it. */
+  restoring?: boolean
+}
 
 /** What the assistant is doing right now. */
 export type Phase = "idle" | "listening" | "transcribing" | "thinking" | "speaking"
@@ -49,17 +44,25 @@ export interface ChatMessage {
 
 interface Settings {
   speakAnswers: boolean
+  /** Ids of documents the user switched off; answers draw on all the others. */
+  excluded: string[]
 }
 
 interface AppState extends Settings {
-  document: DocumentState
+  /** "checking" until the first answer from the server about this browser's documents. */
+  libraryStatus: "checking" | "ready"
+  /** Newest first. */
+  documents: LoadedDocument[]
+  indexing: IndexingJob | null
   phase: Phase
   messages: ChatMessage[]
 
-  loadDocumentStatus(): Promise<void>
+  loadDocuments(): Promise<void>
   indexPdf(file: File): Promise<boolean>
   indexText(text: string, title: string): Promise<boolean>
-  removeDocument(): Promise<void>
+  removeDocument(id: string): Promise<void>
+  /** Include or leave out one document when answering. */
+  toggleDocument(id: string): void
   ask(question: string, via?: ChatMessage["via"]): Promise<void>
   retry(messageId: string): Promise<void>
   /** The one voice control: start listening, send what was said, or interrupt speech. */
@@ -75,10 +78,11 @@ interface AppState extends Settings {
 
 const newId = () => crypto.randomUUID()
 
-function toLoaded(info: DocumentInfo, kind: SourceKind, fallbackName: string): LoadedDocument {
+function toLoaded(info: DocumentInfo, fallbackName = "Document"): LoadedDocument {
   return {
+    id: info.id,
     name: info.filename ?? info.title ?? fallbackName,
-    kind,
+    kind: info.filename ? "pdf" : "text",
     pages: info.pages,
     characters: info.characters,
     chunks: info.chunks,
@@ -91,101 +95,143 @@ function ingest(source: SavedSource): Promise<DocumentInfo> {
     : api.ingestText(source.text, source.name)
 }
 
+/** Errors worth another try: the server is unreachable or still starting up. */
+function isTransient(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 0 || error.status >= 502)
+}
+
+/** Retry a request a few times, waiting longer each time, while the server wakes up. */
+export async function withRetry<T>(run: () => Promise<T>, delaysMs = [1000, 2000, 4000]): Promise<T> {
+  for (const delay of delaysMs) {
+    try {
+      return await run()
+    } catch (error) {
+      if (!isTransient(error)) throw error
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
+  return run()
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong."
 }
+
+let loading: Promise<void> | null = null
 
 export const useAppStore = create<AppState>()(
   persist(
     (set, get) => {
       async function index(source: SavedSource): Promise<boolean> {
-        const current = get().document
-        if (current.status === "indexing") return false
-        const previous = current.status === "ready" ? current.doc : null
+        if (get().indexing) return false
         const { kind, name } = source
 
-        audioPlayer.stop()
-        set({ document: { status: "indexing", name, kind, previous }, phase: "idle" })
+        set({ indexing: { name, kind } })
         try {
           const info = await ingest(source)
-          // The server forgets the old conversation when the document changes; so do we.
-          set({ document: { status: "ready", doc: toLoaded(info, kind, name) }, messages: [] })
+          const doc = toLoaded(info, name)
+          set((s) => ({ documents: [doc, ...s.documents], indexing: null }))
           toast.success(`${name} is ready`)
-          void sourceCache.save(source)
+          void sourceCache.save(doc.id, source)
           return true
         } catch (error) {
-          set({ document: previous ? { status: "ready", doc: previous } : { status: "empty" } })
+          set({ indexing: null })
           toast.error(errorMessage(error))
           return false
         }
       }
 
+      /** Index again every source this browser kept but the server no longer has. */
+      async function restoreMissing(onServer: LoadedDocument[]) {
+        const known = new Set(onServer.map((d) => d.id))
+        const missing = (await sourceCache.list()).filter((entry) => !known.has(entry.id))
+
+        for (const { id: oldId, source } of missing) {
+          set({ indexing: { name: source.name, kind: source.kind, restoring: true } })
+          try {
+            const doc = toLoaded(await ingest(source), source.name)
+            set((s) => ({
+              documents: [...s.documents, doc],
+              // The copy comes back under a new id; keep the user's on/off choice for it.
+              excluded: s.excluded.map((x) => (x === oldId ? doc.id : x)),
+            }))
+            await sourceCache.save(doc.id, source)
+            await sourceCache.remove(oldId)
+          } catch (error) {
+            toast.error(`Couldn't restore ${source.name}: ${errorMessage(error)}`)
+          }
+        }
+        set({ indexing: null })
+      }
+
+      async function loadDocumentsOnce(): Promise<void> {
+        let onServer: LoadedDocument[]
+        try {
+          onServer = (await withRetry(api.documents)).documents.map((info) => toLoaded(info))
+        } catch (error) {
+          set({ libraryStatus: "ready" })
+          toast.error(errorMessage(error))
+          return
+        }
+        set({ documents: onServer, libraryStatus: "ready" })
+        await restoreMissing(onServer)
+        // Only now drop switches for documents that are gone for good: a restored
+        // document comes back under a new id, and restoreMissing moves its switch over.
+        const now = new Set(get().documents.map((d) => d.id))
+        set((s) => ({ excluded: s.excluded.filter((id) => now.has(id)) }))
+      }
+
       return {
-        document: { status: "checking" },
+        libraryStatus: "checking",
+        documents: [],
+        indexing: null,
         phase: "idle",
         messages: [],
         speakAnswers: true,
+        excluded: [],
 
-        async loadDocumentStatus() {
-          try {
-            const status = await api.documentStatus()
-            if (get().document.status !== "checking") return
-            if (status.loaded) {
-              set({
-                document: {
-                  status: "ready",
-                  doc: toLoaded(status, status.filename ? "pdf" : "text", "Document"),
-                },
-              })
-              return
-            }
-
-            // The server has nothing for us. If this browser kept the source, index it again.
-            const saved = await sourceCache.load()
-            if (get().document.status !== "checking") return
-            if (!saved) {
-              set({ document: { status: "empty" } })
-              return
-            }
-            set({
-              document: { status: "indexing", name: saved.name, kind: saved.kind, previous: null, restoring: true },
-            })
-            try {
-              const info = await ingest(saved)
-              set({ document: { status: "ready", doc: toLoaded(info, saved.kind, saved.name) } })
-            } catch (error) {
-              set({ document: { status: "empty" } })
-              toast.error(`Couldn't restore ${saved.name}: ${errorMessage(error)}`)
-            }
-          } catch (error) {
-            if (get().document.status === "checking") set({ document: { status: "empty" } })
-            toast.error(errorMessage(error))
-          }
+        loadDocuments() {
+          // One load at a time: two at once (React runs effects twice in development)
+          // would both restore the same missing documents.
+          loading ??= loadDocumentsOnce().finally(() => (loading = null))
+          return loading
         },
 
         indexPdf: (file) => index({ kind: "pdf", name: file.name, file }),
 
         indexText: (text, title) => index({ kind: "text", name: title.trim() || "Pasted text", text }),
 
-        async removeDocument() {
-          const { document } = get()
-          if (document.status !== "ready") return
-          audioPlayer.stop()
+        async removeDocument(id) {
+          const doc = get().documents.find((d) => d.id === id)
+          if (!doc) return
           try {
-            await api.removeDocument()
+            await api.removeDocument(id)
           } catch (error) {
-            toast.error(errorMessage(error))
-            return
+            // 404 means it was already gone; tidy up locally either way.
+            if (!(error instanceof ApiError && error.status === 404)) {
+              toast.error(errorMessage(error))
+              return
+            }
           }
-          void sourceCache.clear()
-          set({ document: { status: "empty" }, messages: [], phase: "idle" })
-          toast.success(`Removed ${document.doc.name}`)
+          void sourceCache.remove(id)
+          set((s) => ({
+            documents: s.documents.filter((d) => d.id !== id),
+            excluded: s.excluded.filter((x) => x !== id),
+          }))
+          toast.success(`Removed ${doc.name}`)
+        },
+
+        toggleDocument(id) {
+          set((s) => ({
+            excluded: s.excluded.includes(id) ? s.excluded.filter((x) => x !== id) : [...s.excluded, id],
+          }))
         },
 
         async ask(question, via = "text") {
           const text = question.trim()
-          const { document, phase } = get()
-          if (!text || document.status !== "ready") return
+          const { phase } = get()
+          const active = selectActiveDocuments(get())
+          if (!text || active.length === 0) return
           if (phase !== "idle" && phase !== "transcribing") return
 
           const userMessage: ChatMessage = { id: newId(), role: "user", text, createdAt: Date.now(), via }
@@ -193,7 +239,9 @@ export const useAppStore = create<AppState>()(
 
           const speak = get().speakAnswers
           try {
-            const reply = await api.chat(text, speak)
+            // Send the ids only when the user narrowed things down, so new documents are included.
+            const scope = active.length === get().documents.length ? undefined : active.map((d) => d.id)
+            const reply = await api.chat(text, speak, scope)
             set((s) => ({
               messages: [
                 ...s.messages,
@@ -233,7 +281,7 @@ export const useAppStore = create<AppState>()(
         },
 
         async startListening() {
-          if (get().document.status !== "ready" || get().phase !== "idle") return
+          if (!selectCanAsk(get()) || get().phase !== "idle") return
           audioPlayer.stop()
           try {
             await micRecorder.start(() => void get().stopListening())
@@ -293,10 +341,26 @@ export const useAppStore = create<AppState>()(
     {
       name: "voice-rag.settings",
       // Only preferences survive a reload; the conversation lives on the server per tab.
-      partialize: (state): Settings => ({ speakAnswers: state.speakAnswers }),
+      partialize: (state): Settings => ({ speakAnswers: state.speakAnswers, excluded: state.excluded }),
     },
   ),
 )
 
 /** True while anything is in flight that should block starting a new turn. */
-export const selectBusy = (s: AppState) => s.phase !== "idle" || s.document.status === "indexing"
+export const selectBusy = (s: AppState) => s.phase !== "idle"
+
+/** The documents answers draw on: every one the user hasn't switched off. */
+export function selectActiveDocuments(s: Pick<AppState, "documents" | "excluded">): LoadedDocument[] {
+  return s.documents.filter((d) => !s.excluded.includes(d.id))
+}
+
+/** There is something to ask about. */
+export const selectCanAsk = (s: Pick<AppState, "documents" | "excluded">) =>
+  s.documents.some((d) => !s.excluded.includes(d.id))
+
+/** How to name what the assistant is answering from, in a title. */
+export function describeLibrary(active: LoadedDocument[]): string {
+  if (active.length === 0) return "No document yet"
+  if (active.length === 1) return active[0].name
+  return `${active[0].name} + ${active.length - 1} more`
+}

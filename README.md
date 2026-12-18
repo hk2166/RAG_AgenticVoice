@@ -53,8 +53,9 @@ flowchart TD
 Design notes:
 
 - **Conversation memory is per browser tab.** The page sends a random `X-Session-Id`. Each session keeps its last 3 question/answer pairs, so visitors never see each other's history.
-- **Documents belong to one browser.** The page also sends an `X-Client-Id` kept in localStorage, and the server files documents under it, so one visitor's upload never replaces another's. Documents are saved under `DATA_DIR` and survive a restart.
-- **Hosts that wipe their disk are covered too.** The page keeps a copy of the source in IndexedDB. If the server reports nothing loaded (Render's free plan, for example, loses its disk when it sleeps), the page indexes that copy again without asking.
+- **Documents belong to one browser.** The page also sends an `X-Client-Id` kept in localStorage, and the server files documents under it, so visitors never see each other's documents. Documents are saved under `DATA_DIR` and survive a restart.
+- **Several documents, one question.** Each browser can keep up to `MAX_DOCUMENTS_PER_USER` documents. Answers search all of them, or only the ones switched on in the list, and every passage is labelled with its document so the assistant can say which one says what.
+- **Hosts that wipe their disk are covered too.** The page keeps a copy of each source in IndexedDB. If the server is missing one (Render's free plan, for example, loses its disk when it sleeps), the page indexes that copy again without asking.
 - **Reranking trims context.** FAISS returns 12 candidates; Claude keeps the 5 most relevant, so the answer prompt stays short and on topic.
 - **Every failure has a readable message.** API errors come back as `{"error": "..."}` and the UI shows them as toasts.
 
@@ -165,6 +166,7 @@ Every setting can be overridden with an environment variable or a line in `backe
 | `DATA_DIR`          | `backend/data`       | Where each browser's documents are saved; empty keeps them in memory only |
 | `DOCUMENT_TTL_DAYS` | `14`                 | Documents nobody has used for this long are deleted         |
 | `MAX_LOADED_DOCUMENTS` | `20`              | Document indexes kept in memory; the rest reload from disk  |
+| `MAX_DOCUMENTS_PER_USER` | `10`            | Documents one browser can keep                              |
 
 Setting `LLM_FAST_MODEL` to a smaller, faster Claude model is the easiest way to cut response time, since rewrite and rerank run before every answer.
 
@@ -174,7 +176,7 @@ Setting `LLM_FAST_MODEL` to a smaller, faster Claude model is the easiest way to
 
 All errors return JSON: `{"error": "human-readable message"}`.
 
-Send an `X-Session-Id` header (8 to 64 letters, digits, `-` or `_`) to keep a separate conversation, and an `X-Client-Id` header in the same format to keep your own documents. Requests without them share a default session and a default document.
+Send an `X-Session-Id` header (8 to 64 letters, digits, `-` or `_`) to keep a separate conversation, and an `X-Client-Id` header in the same format to keep your own documents. Requests without them share a default session and a default set of documents.
 
 ### POST `/chat`
 
@@ -185,7 +187,7 @@ curl -X POST http://localhost:8000/chat \
      -d '{"message": "What is the traffic project?", "tts": false}'
 ```
 
-Returns `{"question": "...", "answer": "..."}`, plus `audio_base64` (MP3) when `tts` is true. Returns 409 if no document is loaded.
+Returns `{"question": "...", "answer": "..."}`, plus `audio_base64` (MP3) when `tts` is true. Add `"documents": ["<id>", ...]` to answer from only those documents. Returns 409 if there is no document to answer from.
 
 ### POST `/voice/text`
 
@@ -214,8 +216,10 @@ curl -X POST http://localhost:8000/ingest -F "file=@resume.pdf"
 ```
 
 ```json
-{ "status": "success", "filename": "resume.pdf", "pages": 2, "characters": 5120, "chunks": 8, "dim": 384 }
+{ "status": "success", "id": "3f9c2a7b1d04", "filename": "resume.pdf", "pages": 2, "characters": 5120, "chunks": 8, "created_at": 1797565432299138000 }
 ```
+
+Each upload adds a document; returns 409 once the browser has `MAX_DOCUMENTS_PER_USER`.
 
 Scanned PDFs with no text layer are rejected with an explanation; paste the text instead.
 
@@ -227,9 +231,13 @@ curl -X POST http://localhost:8000/ingest/text \
      -d '{"text": "At least fifty characters of text...", "title": "Notes"}'
 ```
 
-### GET `/api/document` and GET `/api/health`
+### GET `/api/documents` and DELETE `/api/documents/{id}`
 
-`/api/document` returns `{"loaded": true, "filename": "...", ...}` for the current document. `/api/health` returns `{"status": "ok", "document_loaded": true}`.
+`GET` returns `{"documents": [...]}`, newest first, for the `X-Client-Id` that asks. `DELETE` removes one and returns the remaining list, or 404 if that browser has no such document.
+
+### GET `/api/health`
+
+Returns `{"status": "ok"}`.
 
 ---
 

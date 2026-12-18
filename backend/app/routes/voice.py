@@ -19,6 +19,8 @@ router = APIRouter()
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
     tts: bool = False
+    # Ids of the documents to answer from; leave out to use all of them.
+    documents: list[str] | None = Field(default=None, max_length=100)
 
 
 def _header_safe(value: str) -> str:
@@ -45,7 +47,7 @@ async def chat_query(
     if not message:
         raise HTTPException(status_code=400, detail="Message is empty.")
 
-    answer = await generate_answer(message, sid, owner)
+    answer = await generate_answer(message, sid, owner, req.documents)
     result = {"question": message, "answer": answer}
     if req.tts:
         result["audio_base64"] = base64.b64encode(await text_to_speech(answer)).decode("ascii")

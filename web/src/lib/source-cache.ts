@@ -1,16 +1,20 @@
-// A copy of the user's document source (the PDF or the pasted text), kept in
-// this browser's IndexedDB. The server saves documents too, but some hosts wipe
-// their disk when they sleep (Render's free plan does). When the server says
-// nothing is loaded and we still have the source, the app quietly indexes it
-// again, so the user never has to upload twice.
+// A copy of each document's source (the PDF or the pasted text), kept in this
+// browser's IndexedDB under the server's document id. The server saves
+// documents too, but some hosts wipe their disk when they sleep (Render's free
+// plan does). When the server is missing a document we still have, the app
+// quietly indexes it again, so the user never has to upload twice.
 
 export type SavedSource =
   | { kind: "pdf"; name: string; file: Blob }
   | { kind: "text"; name: string; text: string }
 
+export interface SavedEntry {
+  id: string
+  source: SavedSource
+}
+
 const DB_NAME = "voice-rag"
 const STORE = "sources"
-const KEY = "current"
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -38,16 +42,35 @@ async function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) 
 // Every call swallows storage errors (private mode, quota, no IndexedDB):
 // losing the backup copy must never break indexing or asking.
 export const sourceCache = {
-  async save(source: SavedSource): Promise<void> {
-    await run("readwrite", (s) => s.put(source, KEY)).catch(() => undefined)
+  async save(id: string, source: SavedSource): Promise<void> {
+    await run("readwrite", (s) => s.put(source, id)).catch(() => undefined)
   },
 
-  async load(): Promise<SavedSource | null> {
-    const found = await run<SavedSource | undefined>("readonly", (s) => s.get(KEY)).catch(() => undefined)
-    return found ?? null
+  async list(): Promise<SavedEntry[]> {
+    try {
+      const db = await open()
+      try {
+        // One cursor in one transaction, so keys and values can't drift apart.
+        return await new Promise<SavedEntry[]>((resolve, reject) => {
+          const entries: SavedEntry[] = []
+          const request = db.transaction(STORE, "readonly").objectStore(STORE).openCursor()
+          request.onsuccess = () => {
+            const cursor = request.result
+            if (!cursor) return resolve(entries)
+            entries.push({ id: String(cursor.key), source: cursor.value as SavedSource })
+            cursor.continue()
+          }
+          request.onerror = () => reject(request.error)
+        })
+      } finally {
+        db.close()
+      }
+    } catch {
+      return []
+    }
   },
 
-  async clear(): Promise<void> {
-    await run("readwrite", (s) => s.delete(KEY)).catch(() => undefined)
+  async remove(id: string): Promise<void> {
+    await run("readwrite", (s) => s.delete(id)).catch(() => undefined)
   },
 }
