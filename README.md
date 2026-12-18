@@ -180,7 +180,9 @@ curl -X POST http://localhost:8000/chat \
      -d '{"message": "What is the traffic project?", "tts": false}'
 ```
 
-Returns `{"question": "...", "answer": "..."}`, plus `audio_base64` (MP3) when `tts` is true. Returns 409 if no document is loaded.
+Returns `{"question": "...", "answer": "...", "sources": [...]}`, plus `audio_base64` (MP3) when `tts` is true. Returns 409 if no document is loaded.
+
+`sources` lists the passages the answer was written from, as `{"id": 1, "text": "...", "score": 0.62}`. `id` is the number the passage had in the prompt, and `score` is its cosine similarity to the search query.
 
 ### POST `/voice/text`
 
