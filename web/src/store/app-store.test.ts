@@ -7,7 +7,14 @@ import { selectBusy, useAppStore } from "./app-store"
 
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 vi.mock("@/lib/recorder", () => ({
-  micRecorder: { start: vi.fn(() => Promise.resolve()), stop: vi.fn(), cancel: vi.fn(), volume: () => 0 },
+  micRecorder: {
+    start: vi.fn(() => Promise.resolve()),
+    stop: vi.fn(),
+    cancel: vi.fn(),
+    hold: vi.fn(() => Promise.resolve()),
+    close: vi.fn(),
+    volume: () => 0,
+  },
 }))
 vi.mock("@/lib/audio-player", () => ({
   audioPlayer: { play: vi.fn(() => Promise.resolve()), stop: vi.fn(), volume: () => 0 },
@@ -169,6 +176,152 @@ describe("voice", () => {
     await useAppStore.getState().toggleVoice()
     expect(audioPlayer.stop).toHaveBeenCalled()
     expect(useAppStore.getState().phase).toBe("listening")
+  })
+})
+
+describe("hands-free", () => {
+  beforeEach(() => {
+    vi.mocked(micRecorder.start).mockClear()
+    vi.mocked(micRecorder.hold).mockClear()
+    vi.mocked(micRecorder.close).mockClear()
+    vi.mocked(micRecorder.cancel).mockClear()
+    vi.mocked(audioPlayer.stop).mockClear()
+    useAppStore.setState({ document: ready, speakAnswers: true, handsFree: false })
+  })
+
+  const phase = () => useAppStore.getState().phase
+
+  it("turning it on starts listening with the microphone held open", async () => {
+    await useAppStore.getState().setHandsFree(true)
+    expect(micRecorder.hold).toHaveBeenCalled()
+    expect(micRecorder.start).toHaveBeenCalled()
+    expect(phase()).toBe("listening")
+  })
+
+  it("turning it off closes the microphone and stops listening", async () => {
+    await useAppStore.getState().setHandsFree(true)
+    await useAppStore.getState().setHandsFree(false)
+    expect(micRecorder.close).toHaveBeenCalled()
+    expect(phase()).toBe("idle")
+  })
+
+  it("is remembered across reloads, like speaking answers", async () => {
+    await useAppStore.getState().setHandsFree(true)
+    expect(JSON.parse(localStorage.getItem("voice-rag.settings")!).state).toEqual({
+      speakAnswers: true,
+      handsFree: true,
+    })
+  })
+
+  it("listens again after an answer is spoken", async () => {
+    vi.spyOn(api, "transcribe").mockResolvedValue({ question: "Q" })
+    vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A", audio_base64: btoa("mp3") })
+    vi.mocked(micRecorder.stop).mockResolvedValue(new Blob(["a"]))
+    const phases: string[] = []
+    const unsubscribe = useAppStore.subscribe((s, prev) => {
+      if (s.phase !== prev.phase) phases.push(s.phase)
+    })
+
+    await useAppStore.getState().setHandsFree(true)
+    // The voice detector heard the user stop talking.
+    await useAppStore.getState().stopListening()
+    await vi.waitFor(() => expect(phases.at(-1)).toBe("listening"))
+    unsubscribe()
+
+    expect(phases).toEqual(["listening", "transcribing", "thinking", "speaking", "idle", "listening"])
+    expect(micRecorder.start).toHaveBeenCalledTimes(2)
+  })
+
+  it("listens again after a failed answer", async () => {
+    vi.spyOn(api, "transcribe").mockRejectedValue(new ApiError("Couldn't make out any speech.", 422))
+    vi.mocked(micRecorder.stop).mockResolvedValue(new Blob(["a"]))
+    await useAppStore.getState().setHandsFree(true)
+    await useAppStore.getState().stopListening()
+    await vi.waitFor(() => expect(phase()).toBe("listening"))
+  })
+
+  it("listens again, without a hint, after a recording too short to send", async () => {
+    vi.mocked(micRecorder.stop).mockResolvedValue(null)
+    const transcribe = vi.spyOn(api, "transcribe")
+    await useAppStore.getState().setHandsFree(true)
+    await useAppStore.getState().stopListening()
+    expect(transcribe).not.toHaveBeenCalled()
+    expect(phase()).toBe("listening")
+    expect(micRecorder.start).toHaveBeenCalledTimes(2)
+  })
+
+  it("stops the answer and listens when the user talks over it", async () => {
+    useAppStore.setState({ handsFree: true, phase: "speaking" })
+    useAppStore.getState().bargeIn()
+    expect(audioPlayer.stop).toHaveBeenCalled()
+    await vi.waitFor(() => expect(phase()).toBe("listening"))
+    expect(micRecorder.start).toHaveBeenCalledOnce()
+  })
+
+  it("does not barge in when hands-free is off", () => {
+    useAppStore.setState({ handsFree: false, phase: "speaking" })
+    useAppStore.getState().bargeIn()
+    expect(audioPlayer.stop).not.toHaveBeenCalled()
+    expect(phase()).toBe("speaking")
+  })
+
+  it("tapping the mic while an answer plays opens the microphone only once", async () => {
+    useAppStore.setState({ handsFree: true, phase: "speaking" })
+    await useAppStore.getState().toggleVoice()
+    await vi.waitFor(() => expect(phase()).toBe("listening"))
+    expect(micRecorder.start).toHaveBeenCalledOnce()
+  })
+
+  it("ending it while an answer plays stops the answer and the microphone", async () => {
+    useAppStore.setState({ handsFree: true, phase: "speaking" })
+    useAppStore.getState().endHandsFree()
+    expect(audioPlayer.stop).toHaveBeenCalled()
+    expect(micRecorder.close).toHaveBeenCalled()
+    await Promise.resolve()
+    expect(phase()).toBe("idle")
+    expect(useAppStore.getState().handsFree).toBe(false)
+    expect(micRecorder.start).not.toHaveBeenCalled()
+  })
+
+  it("turns itself off when the microphone is blocked", async () => {
+    vi.mocked(micRecorder.start).mockRejectedValueOnce(new Error("Microphone access is blocked."))
+    await useAppStore.getState().setHandsFree(true)
+    expect(phase()).toBe("idle")
+    expect(useAppStore.getState().handsFree).toBe(false)
+    expect(micRecorder.close).toHaveBeenCalled()
+  })
+
+  it("turning it on during an answer opens the microphone for barge-in, without listening yet", async () => {
+    useAppStore.setState({ phase: "speaking" })
+    await useAppStore.getState().setHandsFree(true)
+    expect(micRecorder.hold).toHaveBeenCalled()
+    expect(micRecorder.start).not.toHaveBeenCalled()
+    expect(phase()).toBe("speaking")
+  })
+
+  it("drops a long silent recording and keeps listening", async () => {
+    await useAppStore.getState().setHandsFree(true)
+    await useAppStore.getState().restartListening()
+    expect(micRecorder.cancel).toHaveBeenCalled()
+    expect(micRecorder.start).toHaveBeenCalledTimes(2)
+    expect(phase()).toBe("listening")
+  })
+
+  it("stays off: an answer ending leaves the assistant idle", async () => {
+    vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A", audio_base64: btoa("mp3") })
+    await useAppStore.getState().ask("Q")
+    await Promise.resolve()
+    expect(phase()).toBe("idle")
+    expect(micRecorder.start).not.toHaveBeenCalled()
+  })
+
+  it("leaving listening without sending stops the recording", async () => {
+    vi.spyOn(api, "ingestText").mockReturnValue(new Promise(() => {}))
+    vi.mocked(micRecorder).recording = true
+    await useAppStore.getState().setHandsFree(true)
+    void useAppStore.getState().indexText("x".repeat(60), "Notes")
+    expect(micRecorder.cancel).toHaveBeenCalled()
+    vi.mocked(micRecorder).recording = false
   })
 })
 
