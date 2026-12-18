@@ -14,6 +14,7 @@ from app.retrieval.store import NoDocumentLoaded
 from app.routes.deps import client_id, session_id
 from app.routes.voice import ChatRequest
 from app.streaming import answer_events
+from app.tts.voices import is_known_voice
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +58,10 @@ async def chat_stream(
     if not message:
         raise HTTPException(status_code=400, detail="Message is empty.")
 
-    # A voice choice is optional on the request; fall back to the default voice.
-    voice = getattr(req, "voice", None)
-    events = answer_events(message, sid, owner, doc_ids=req.documents, speak=req.tts, voice=voice)
+    # Checked before the answer is written, so a bad voice doesn't waste a model call.
+    if req.voice is not None and not is_known_voice(req.voice):
+        raise HTTPException(status_code=422, detail=f"Unknown voice {req.voice!r}. Pick one from /api/voices.")
+    events = answer_events(message, sid, owner, doc_ids=req.documents, speak=req.tts, voice=req.voice)
     # Wait for the first event before answering, so that errors before any text
     # (no document, a bad API key) still get a proper status code and JSON body.
     first = await anext(events)

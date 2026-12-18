@@ -24,5 +24,9 @@ numpy
 pypdf>=4.0.0
 langchain-text-splitters
 
+# Ingesting from a link: fetching, and pulling readable text out of HTML
+httpx>=0.25.0
+beautifulsoup4>=4.12.0
+
 # Config
 python-dotenv

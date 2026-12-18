@@ -1,4 +1,4 @@
-// A copy of each document's source (the PDF or the pasted text), kept in this
+// A copy of each document's source (the PDF, the pasted text or the link), kept in this
 // browser's IndexedDB under the server's document id. The server saves
 // documents too, but some hosts wipe their disk when they sleep (Render's free
 // plan does). When the server is missing a document we still have, the app
@@ -7,6 +7,7 @@
 export type SavedSource =
   | { kind: "pdf"; name: string; file: Blob }
   | { kind: "text"; name: string; text: string }
+  | { kind: "url"; name: string; url: string }
 
 export interface SavedEntry {
   id: string

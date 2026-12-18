@@ -77,6 +77,11 @@ class Settings:
     max_documents_per_user: int
     document_ttl_days: int  # documents unused this long are deleted (0 keeps them forever)
 
+    # ── Fetching links (/ingest/url) ─────────────────────────
+    # Some sites (Wikipedia, for one) refuse requests whose User-Agent has no
+    # contact URL or email. Set this to include one for your deployment.
+    fetch_user_agent: str
+
     # ── Paths ────────────────────────────────────────────────
     frontend_dir: Path
     data_dir: Path | None  # where uploaded documents are saved; None keeps them in memory only
@@ -106,6 +111,7 @@ def load_settings() -> Settings:
         max_loaded_documents=_env_int("MAX_LOADED_DOCUMENTS", 20),
         max_documents_per_user=_env_int("MAX_DOCUMENTS_PER_USER", 10),
         document_ttl_days=_env_int("DOCUMENT_TTL_DAYS", 14),
+        fetch_user_agent=_env_str("FETCH_USER_AGENT", "Mozilla/5.0 (compatible; VoiceRAG/1.1)"),
         frontend_dir=Path(_env_str("FRONTEND_DIR", str(_REPO_DIR / "web" / "dist"))),
         data_dir=_optional_path(os.getenv("DATA_DIR", str(_BACKEND_DIR / "data"))),
     )

@@ -156,18 +156,19 @@ Every setting can be overridden with an environment variable or a line in `backe
 | `GEMINI_API_KEY`    | none, required       | Speech-to-text                                              |
 | `GROQ_API_KEY`      | none, optional       | Speech-to-text fallback                                     |
 | `LLM_MODEL`         | `claude-opus-4-8`    | Model that writes the spoken answer                         |
-| `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for reranking, on the hot path of every search        |
+| `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for reranking (inside every search) and document summaries |
 | `STT_MODEL`         | `gemini-3.5-flash-lite` | Default speech-to-text model                             |
 | `STT_MODELS`        | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Gemini models offered under Preferences |
-| `TTS_VOICE`         | `en-IN-NeerjaNeural` | Any Edge-TTS voice name                                     |
+| `TTS_VOICE`         | `en-IN-NeerjaNeural` | Default Edge-TTS voice; people can pick from `/api/voices`  |
 | `CHUNK_SIZE`        | `800`                | Characters per chunk                                        |
 | `CHUNK_OVERLAP`     | `120`                | Characters shared between neighbouring chunks               |
 | `RETRIEVAL_K`       | `12`                 | Candidates pulled from FAISS                                |
 | `CONTEXT_CHUNKS`    | `5`                  | Chunks kept after reranking                                 |
 | `MAX_SEARCHES`      | `4`                  | Document searches Claude may run for one question           |
 | `HISTORY_TURNS`     | `3`                  | Question/answer pairs remembered per session                |
-| `MAX_UPLOAD_MB`     | `20`                 | PDF size limit                                              |
+| `MAX_UPLOAD_MB`     | `20`                 | Size limit for an uploaded PDF or a fetched link            |
 | `MAX_AUDIO_MB`      | `10`                 | Recording size limit                                        |
+| `FETCH_USER_AGENT`  | `Mozilla/5.0 (compatible; VoiceRAG/1.1)` | User-Agent for `/ingest/url`. Some sites (Wikipedia) refuse one without a contact URL or email |
 | `DATA_DIR`          | `backend/data`       | Where each browser's documents are saved; empty keeps them in memory only |
 | `DOCUMENT_TTL_DAYS` | `14`                 | Documents nobody has used for this long are deleted         |
 | `MAX_LOADED_DOCUMENTS` | `20`              | Document indexes kept in memory; the rest reload from disk  |
@@ -218,6 +219,16 @@ curl -N -X POST http://localhost:8000/chat/stream \
 
 Errors before the first event (no document, a bad API key) are ordinary JSON errors with a status code, as for `/chat`.
 
+Add `"voice": "en-GB-OliverNeural"` to read the answer in another voice. It must be one of `/api/voices`; anything else is refused with 422 before the answer is written. Without it, `TTS_VOICE` is used.
+
+### GET `/api/voices`
+
+```json
+{ "default": "en-IN-NeerjaNeural", "voices": [{ "id": "en-IN-NeerjaNeural", "label": "Neerja · Indian English" }, "..."] }
+```
+
+A short curated list of Edge-TTS voices. `TTS_VOICE` is always in it, even when it isn't one of the curated ones.
+
 ### POST `/voice/text`
 
 Transcribe a recording. Form field `audio`: webm, mp4/m4a, ogg, mp3 or wav. Optional form field `model`: one of the ids from `/api/stt-models`.
@@ -249,10 +260,10 @@ curl -X POST http://localhost:8000/ingest -F "file=@resume.pdf"
 ```
 
 ```json
-{ "status": "success", "id": "3f9c2a7b1d04", "filename": "resume.pdf", "pages": 2, "characters": 5120, "chunks": 8, "created_at": 1797565432299138000 }
-```
-
-Each upload adds a document; returns 409 once the browser has `MAX_DOCUMENTS_PER_USER`.
+| `LLM_FAST_MODEL`    | same as `LLM_MODEL`  | Model for reranking (inside every search) and document summaries |
+| `STT_MODEL`         | `gemini-3.5-flash-lite` | Default speech-to-text model                             |
+| `STT_MODELS`        | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Gemini models offered under Preferences |
+| `TTS_VOICE`         | `en-IN-NeerjaNeural` | Default Edge-TTS voice; people can pick from `/api/voices`  |
 
 Scanned PDFs with no text layer are rejected with an explanation; paste the text instead.
 
@@ -263,6 +274,16 @@ curl -X POST http://localhost:8000/ingest/text \
      -H "Content-Type: application/json" \
      -d '{"text": "At least fifty characters of text...", "title": "Notes"}'
 ```
+
+### POST `/ingest/url`
+
+```bash
+curl -X POST http://localhost:8000/ingest/url \
+     -H "Content-Type: application/json" \
+     -d '{"url": "https://example.com/article"}'
+```
+
+Fetches a web page (its readable text), a plain-text file or a PDF, then indexes it like an upload. The response adds `url`, the final address after redirects. Only `http` and `https` links are fetched. Every address the host resolves to must be public: private, loopback, link-local and other reserved ranges are refused, and the connection is pinned to the address that was checked. Redirects are followed by hand (at most five) and each hop is checked again. The body is capped at `MAX_UPLOAD_MB` and the whole fetch at 30 seconds.
 
 ### GET `/api/documents` and DELETE `/api/documents/{id}`
 

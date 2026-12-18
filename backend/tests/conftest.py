@@ -34,6 +34,12 @@ class FakeLLM:
         self.calls: list[dict] = []
         self.rerank_reply = "0, 1, 2"
         self.answer = "Here is the answer."
+        self.overview_reply = (
+            '{"summary": "A report on two student projects. It covers traffic and water.", '
+            '"questions": ["Who built the projects?", "How does the traffic project work?", '
+            '"What does the water project measure?"]}'
+        )
+        self.overview_fail = False
         self.fail = False
         # For streamed answers: raise after this many pieces have been sent.
         self.fail_after: int | None = None
@@ -48,6 +54,10 @@ class FakeLLM:
 
     async def __call__(self, *, model, messages, max_tokens, system=None) -> str:
         self.calls.append({"model": model, "messages": messages, "system": system, "tools": None})
+        if system and "describe a document" in system:
+            if self.overview_fail:
+                raise LLMError("overview model unavailable")
+            return self.overview_reply
         if self.fail:
             raise LLMError("model unavailable")
         if system and "standalone search query" in system:
@@ -119,7 +129,7 @@ def offline(monkeypatch, tmp_path):
     monkeypatch.setattr("app.retrieval.retrieve.embed_query", lambda text: fake_embed_one(text)[None, :])
 
     llm = FakeLLM()
-    for module in ("app.improved_query.query_rewrite", "app.query_ranker.rerank"):
+    for module in ("app.improved_query.query_rewrite", "app.query_ranker.rerank", "app.llm.overview"):
         monkeypatch.setattr(f"{module}.complete", llm)
     monkeypatch.setattr("app.llm.generate.stream_message", llm.stream_message)
 

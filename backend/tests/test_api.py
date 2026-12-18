@@ -144,6 +144,7 @@ def test_answers_can_be_limited_to_chosen_documents(client, loaded, llm):
 
 
 def test_choosing_no_matching_documents_is_a_clear_error(client, loaded, llm):
+    llm.calls.clear()  # adding the document wrote its overview
     res = client.post("/chat", json={"message": "hi", "documents": ["0123456789ab"]})
     assert res.status_code == 409
     assert llm.calls == []

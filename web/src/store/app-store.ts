@@ -5,12 +5,13 @@ import { toast } from "sonner"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
-import { ApiError, api, base64ToBlob, resetSession, type DocumentInfo, type Source, type SpeechModel } from "@/lib/api"
+import { ApiError, api, base64ToBlob, resetSession, type DocumentInfo, type Source, type SpeechModel, type VoiceOption } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
+import { linkLabel } from "@/lib/links"
 import { micRecorder } from "@/lib/recorder"
 import { sourceCache, type SavedSource } from "@/lib/source-cache"
 
-export type SourceKind = "pdf" | "text"
+export type SourceKind = "pdf" | "text" | "url"
 
 export interface LoadedDocument {
   id: string
@@ -19,6 +20,10 @@ export interface LoadedDocument {
   pages?: number
   characters?: number
   chunks?: number
+  summary?: string
+  suggestions?: string[]
+  /** Where a fetched link ended up. */
+  url?: string
 }
 
 /** A document being split and embedded on the server. One at a time. */
@@ -46,6 +51,8 @@ export interface ChatMessage {
 
 interface Settings {
   speakAnswers: boolean
+  /** Chosen voice for spoken answers; null means the server's default. */
+  voice: string | null
   /** Hands-free conversation: send when the user stops talking, let them talk over answers, and listen again after each one. */
   handsFree: boolean
   /** Ids of documents the user switched off; answers draw on all the others. */
@@ -62,10 +69,14 @@ interface AppState extends Settings {
   indexing: IndexingJob | null
   phase: Phase
   messages: ChatMessage[]
+  /** Voices the server offers; empty until loaded, or if they couldn't be. */
+  voices: VoiceOption[]
+  defaultVoice: string | null
 
   loadDocuments(): Promise<void>
   indexPdf(file: File): Promise<boolean>
   indexText(text: string, title: string): Promise<boolean>
+  indexUrl(url: string): Promise<boolean>
   removeDocument(id: string): Promise<void>
   /** Include or leave out one document when answering. */
   toggleDocument(id: string): void
@@ -84,6 +95,8 @@ interface AppState extends Settings {
   restartListening(): Promise<void>
   newConversation(): void
   setSpeakAnswers(value: boolean): void
+  loadVoices(): Promise<void>
+  setVoice(id: string | null): void
   setHandsFree(value: boolean): Promise<void>
   /** Leave hands-free mode and stop anything it was doing: listening or speaking. */
   endHandsFree(): void
@@ -111,17 +124,28 @@ function toLoaded(info: DocumentInfo, fallbackName = "Document"): LoadedDocument
   return {
     id: info.id,
     name: info.filename ?? info.title ?? fallbackName,
-    kind: info.filename ? "pdf" : "text",
+    kind: kindOf(info),
     pages: info.pages,
     characters: info.characters,
     chunks: info.chunks,
+    summary: info.summary || undefined,
+    suggestions: info.suggestions?.length ? info.suggestions : undefined,
+    url: info.url,
   }
+}
+
+/** What a document's source was, from what the server reports about it. */
+function kindOf(info: DocumentInfo): SourceKind {
+  if (info.url) return "url"
+  return info.filename ? "pdf" : "text"
 }
 
 function ingest(source: SavedSource): Promise<DocumentInfo> {
   return source.kind === "pdf"
     ? api.ingestPdf(new File([source.file], source.name, { type: "application/pdf" }))
-    : api.ingestText(source.text, source.name)
+    : source.kind === "text"
+      ? api.ingestText(source.text, source.name)
+      : api.ingestUrl(source.url)
 }
 
 /** Errors worth another try: the server is unreachable or still starting up. */
@@ -167,7 +191,7 @@ export const useAppStore = create<AppState>()(
           const info = await ingest(source)
           const doc = toLoaded(info, name)
           set((s) => ({ documents: [doc, ...s.documents], indexing: null }))
-          toast.success(`${name} is ready`)
+          toast.success(`${doc.name} is ready`)
           void sourceCache.save(doc.id, source)
           return true
         } catch (error) {
@@ -224,6 +248,9 @@ export const useAppStore = create<AppState>()(
         phase: "idle",
         messages: [],
         speakAnswers: true,
+        voice: null,
+        voices: [],
+        defaultVoice: null,
         handsFree: false,
         excluded: [],
         sttModel: null,
@@ -265,6 +292,11 @@ export const useAppStore = create<AppState>()(
           set((s) => ({
             excluded: s.excluded.includes(id) ? s.excluded.filter((x) => x !== id) : [...s.excluded, id],
           }))
+        },
+
+        indexUrl: (url) => {
+          const link = url.trim()
+          return index({ kind: "url", name: linkLabel(link), url: link })
         },
 
         async ask(question, via = "text") {
@@ -326,6 +358,7 @@ export const useAppStore = create<AppState>()(
               },
               turn.signal,
               scope,
+              get().voice ?? undefined,
             )
             if (!finished) throw new ApiError("The answer was cut off. Please try again.", 0)
             if (speak) await audioPlayer.whenIdle()
@@ -464,6 +497,26 @@ export const useAppStore = create<AppState>()(
           set({ speakAnswers: value })
         },
 
+        async loadVoices() {
+          if (get().voices.length) return
+          try {
+            const list = await api.voices()
+            const { voice } = get()
+            set({
+              voices: list.voices,
+              defaultVoice: list.default,
+              // A saved voice the server no longer offers would make every spoken answer fail.
+              voice: voice && list.voices.some((v) => v.id === voice) ? voice : null,
+            })
+          } catch {
+            // Not worth a toast: answers still use the server's default voice.
+          }
+        },
+
+        setVoice(id) {
+          set({ voice: id && id !== get().defaultVoice ? id : null })
+        },
+
         async setHandsFree(value) {
           if (value === get().handsFree) return
           set({ handsFree: value })
@@ -488,6 +541,7 @@ export const useAppStore = create<AppState>()(
       // Only preferences survive a reload; the conversation lives on the server per tab.
       partialize: (state): Settings => ({
         speakAnswers: state.speakAnswers,
+        voice: state.voice,
         handsFree: state.handsFree,
         excluded: state.excluded,
         sttModel: state.sttModel,

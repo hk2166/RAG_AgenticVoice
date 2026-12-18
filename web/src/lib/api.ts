@@ -18,11 +18,17 @@ export interface DocumentInfo {
   created_at?: number
   /** PDF file name, for uploads. */
   filename?: string
-  /** Title, for pasted text. */
+  /** Title, for pasted text and links. */
   title?: string
+  /** Final address of a fetched link, after redirects. */
+  url?: string
   pages?: number
   characters?: number
   chunks?: number
+  /** Two-sentence overview. Empty when the server couldn't write one. */
+  summary?: string
+  /** Questions this document can answer. Empty when the server couldn't write them. */
+  suggestions?: string[]
 }
 
 export interface DocumentList {
@@ -57,6 +63,18 @@ export type StreamEvent =
   | { type: "sources"; sources: Source[] }
   | { type: "done"; answer: string }
   | { type: "error"; error: string }
+
+export interface VoiceOption {
+  /** Edge-TTS voice name, sent back as `voice` in /chat. */
+  id: string
+  label: string
+}
+
+export interface VoiceList {
+  /** The voice used when a request names none. */
+  default: string
+  voices: VoiceOption[]
+}
 
 export interface SpeechModel {
   id: string
@@ -179,11 +197,16 @@ export const api = {
   removeDocument: (id: string) =>
     request<DocumentList>(`/api/documents/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
+  ingestUrl: (url: string) => request<DocumentInfo>("/ingest/url", json({ url })),
+
+  voices: () => request<VoiceList>("/api/voices"),
+
   /**
    * Ask, and receive the answer as it is written: text pieces, one audio clip
    * per sentence when `speak` is on, then the sources. Resolves when the
    * answer is complete; rejects with AbortError if `signal` fires. `documents`
-   * limits the answer to those ids; leave it out to use every document.
+   * limits the answer to those ids; leave it out to use every document. `voice`
+   * is one of `voices()`; leave it out for the server's default.
    */
   chatStream: async (
     message: string,
@@ -191,8 +214,10 @@ export const api = {
     onEvent: (event: StreamEvent) => void,
     signal?: AbortSignal,
     documents?: string[],
+    voice?: string,
   ): Promise<void> => {
-    const response = await send("/chat/stream", { ...json({ message, tts: speak, documents }), signal })
+    const body = { message, tts: speak, documents, ...(voice ? { voice } : {}) }
+    const response = await send("/chat/stream", { ...json(body), signal })
     await readEvents(response, onEvent)
   },
 

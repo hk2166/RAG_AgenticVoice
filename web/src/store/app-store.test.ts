@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { ApiError, api, type StreamEvent } from "@/lib/api"
+import { ApiError, api, type DocumentInfo, type StreamEvent } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
 import { micRecorder } from "@/lib/recorder"
 import { sourceCache } from "@/lib/source-cache"
@@ -252,7 +252,7 @@ describe("asking", () => {
 
     const pending = useAppStore.getState().ask("  Q  ")
     expect(useAppStore.getState().phase).toBe("thinking")
-    expect(stream.spy).toHaveBeenCalledWith("Q", false, expect.any(Function), expect.any(AbortSignal), undefined)
+    expect(stream.spy).toHaveBeenCalledWith("Q", false, expect.any(Function), expect.any(AbortSignal), undefined, undefined)
 
     stream.send({ type: "delta", text: "The answer " })
     expect(answerText()).toBe("The answer ")
@@ -295,14 +295,14 @@ describe("asking", () => {
     useAppStore.setState({ documents: [notes, garden], excluded: [notes.id] })
     const chat = streamReplies({ type: "delta", text: "A" }, { type: "done", answer: "A" })
     await useAppStore.getState().ask("Q")
-    expect(chat).toHaveBeenCalledWith("Q", false, expect.any(Function), expect.any(AbortSignal), [garden.id])
+    expect(chat).toHaveBeenCalledWith("Q", false, expect.any(Function), expect.any(AbortSignal), [garden.id], undefined)
   })
 
   it("asks every document when none is switched off", async () => {
     useAppStore.setState({ documents: [notes, garden] })
     const chat = streamReplies({ type: "delta", text: "A" }, { type: "done", answer: "A" })
     await useAppStore.getState().ask("Q")
-    expect(chat).toHaveBeenCalledWith("Q", false, expect.any(Function), expect.any(AbortSignal), undefined)
+    expect(chat).toHaveBeenCalledWith("Q", false, expect.any(Function), expect.any(AbortSignal), undefined, undefined)
   })
 
   it("does nothing without a document switched on", async () => {
@@ -354,7 +354,7 @@ describe("asking", () => {
     const stream = manualStream()
 
     const pending = useAppStore.getState().ask("Q")
-    expect(stream.spy).toHaveBeenCalledWith("Q", true, expect.any(Function), expect.any(AbortSignal), undefined)
+    expect(stream.spy).toHaveBeenCalledWith("Q", true, expect.any(Function), expect.any(AbortSignal), undefined, undefined)
 
     stream.send({ type: "delta", text: "One. " })
     expect(useAppStore.getState().phase).toBe("thinking")
@@ -496,6 +496,7 @@ describe("hands-free", () => {
     await useAppStore.getState().setHandsFree(true)
     expect(JSON.parse(localStorage.getItem("voice-rag.settings")!).state).toEqual({
       speakAnswers: true,
+      voice: null,
       handsFree: true,
       excluded: [],
       sttModel: null,
@@ -674,5 +675,153 @@ describe("speech recognition model", () => {
     expect(useAppStore.getState().sttModel).toBeNull()
     await record()
     expect(transcribe).toHaveBeenLastCalledWith(expect.any(Blob), undefined)
+  })
+})
+
+describe("document overview and links", () => {
+  it("keeps the summary and suggested questions the server wrote", async () => {
+    vi.spyOn(api, "ingestText").mockResolvedValue({
+      id: "cccccccccccc",
+      title: "Notes",
+      summary: "Meeting notes. They cover the budget.",
+      suggestions: ["What was the budget?", "Who attended?"],
+    })
+
+    await useAppStore.getState().indexText("x".repeat(60), "Notes")
+
+    expect(useAppStore.getState().documents[0]).toMatchObject({
+      summary: "Meeting notes. They cover the budget.",
+      suggestions: ["What was the budget?", "Who attended?"],
+    })
+  })
+
+  it("leaves the overview out when the server couldn't write one", async () => {
+    vi.spyOn(api, "ingestText").mockResolvedValue({ id: "cccccccccccc", title: "Notes", summary: "", suggestions: [] })
+
+    await useAppStore.getState().indexText("x".repeat(60), "Notes")
+
+    const [doc] = useAppStore.getState().documents
+    expect(doc.summary).toBeUndefined()
+    expect(doc.suggestions).toBeUndefined()
+  })
+
+  it("adds a link, names it by the page title, and keeps the link to restore it", async () => {
+    let finish!: (info: DocumentInfo) => void
+    vi.spyOn(api, "ingestUrl").mockReturnValue(new Promise((resolve) => (finish = resolve)))
+
+    const pending = useAppStore.getState().indexUrl("  https://example.com/solar/  ")
+    expect(api.ingestUrl).toHaveBeenCalledWith("https://example.com/solar/")
+    expect(useAppStore.getState().indexing).toMatchObject({ kind: "url", name: "example.com/solar" })
+
+    finish({ id: "cccccccccccc", title: "Solar Notes", url: "https://example.com/solar/", chunks: 2 })
+    expect(await pending).toBe(true)
+    expect(useAppStore.getState().documents[0]).toMatchObject({
+      name: "Solar Notes",
+      kind: "url",
+      url: "https://example.com/solar/",
+    })
+    expect(sourceCache.save).toHaveBeenCalledWith("cccccccccccc", {
+      kind: "url",
+      name: "example.com/solar",
+      url: "https://example.com/solar/",
+    })
+  })
+
+  it("a link that can't be fetched leaves the library as it was", async () => {
+    useAppStore.setState({ documents: [notes] })
+    vi.spyOn(api, "ingestUrl").mockRejectedValue(new ApiError("That link points to a private address.", 400))
+    expect(await useAppStore.getState().indexUrl("http://10.0.0.1/")).toBe(false)
+    expect(useAppStore.getState().documents).toEqual([notes])
+    expect(useAppStore.getState().indexing).toBeNull()
+  })
+
+  it("knows which documents on the server came from a link", async () => {
+    useAppStore.setState({ libraryStatus: "checking" })
+    vi.spyOn(api, "documents").mockResolvedValue({
+      documents: [{ id: notes.id, filename: "report.pdf", url: "https://example.com/report.pdf" }],
+    })
+    await useAppStore.getState().loadDocuments()
+    expect(useAppStore.getState().documents[0]).toMatchObject({ kind: "url", name: "report.pdf" })
+  })
+
+  it("restores a link the server lost by fetching it again", async () => {
+    vi.spyOn(api, "documents").mockResolvedValue({ documents: [] })
+    vi.mocked(sourceCache.list).mockResolvedValue([
+      { id: "oldoldoldold", source: { kind: "url", name: "example.com/solar", url: "https://example.com/solar" } },
+    ])
+    const ingestUrl = vi
+      .spyOn(api, "ingestUrl")
+      .mockResolvedValue({ id: "newnewnewnew", title: "Solar Notes", url: "https://example.com/solar" })
+
+    await useAppStore.getState().loadDocuments()
+
+    expect(ingestUrl).toHaveBeenCalledWith("https://example.com/solar")
+    expect(useAppStore.getState().documents.map((d) => d.id)).toEqual(["newnewnewnew"])
+  })
+})
+
+describe("voices", () => {
+  const list = {
+    default: "en-IN-NeerjaNeural",
+    voices: [
+      { id: "en-IN-NeerjaNeural", label: "Neerja" },
+      { id: "en-GB-OliverNeural", label: "Oliver" },
+    ],
+  }
+
+  beforeEach(() => useAppStore.setState({ voices: [], defaultVoice: null, voice: null }))
+
+  it("loads the voices the server offers", async () => {
+    vi.spyOn(api, "voices").mockResolvedValue(list)
+    await useAppStore.getState().loadVoices()
+    expect(useAppStore.getState()).toMatchObject({ voices: list.voices, defaultVoice: "en-IN-NeerjaNeural" })
+  })
+
+  it("forgets a saved voice the server no longer offers", async () => {
+    useAppStore.setState({ voice: "en-GB-RyanNeural" })
+    vi.spyOn(api, "voices").mockResolvedValue(list)
+    await useAppStore.getState().loadVoices()
+    expect(useAppStore.getState().voice).toBeNull()
+  })
+
+  it("keeps a saved voice the server still offers", async () => {
+    useAppStore.setState({ voice: "en-GB-OliverNeural" })
+    vi.spyOn(api, "voices").mockResolvedValue(list)
+    await useAppStore.getState().loadVoices()
+    expect(useAppStore.getState().voice).toBe("en-GB-OliverNeural")
+  })
+
+  it("stays usable when the list can't be loaded", async () => {
+    vi.spyOn(api, "voices").mockRejectedValue(new ApiError("Not found", 404))
+    await useAppStore.getState().loadVoices()
+    expect(useAppStore.getState().voices).toEqual([])
+  })
+
+  it("picking the default stores no choice, so it follows the server", () => {
+    useAppStore.setState({ defaultVoice: "en-IN-NeerjaNeural" })
+    useAppStore.getState().setVoice("en-GB-OliverNeural")
+    expect(useAppStore.getState().voice).toBe("en-GB-OliverNeural")
+    useAppStore.getState().setVoice("en-IN-NeerjaNeural")
+    expect(useAppStore.getState().voice).toBeNull()
+  })
+
+  it("asks for spoken answers in the chosen voice", async () => {
+    useAppStore.setState({ documents: [notes], speakAnswers: true, voice: "en-GB-OliverNeural" })
+    const chat = streamReplies({ type: "delta", text: "A" }, { type: "done", answer: "A" })
+    await useAppStore.getState().ask("Q")
+    expect(chat).toHaveBeenCalledWith(
+      "Q",
+      true,
+      expect.any(Function),
+      expect.any(AbortSignal),
+      undefined,
+      "en-GB-OliverNeural",
+    )
+  })
+
+  it("saves the voice with the other preferences", () => {
+    useAppStore.getState().setVoice("en-GB-OliverNeural")
+    const saved = JSON.parse(localStorage.getItem("voice-rag.settings") ?? "{}")
+    expect(saved.state).toMatchObject({ voice: "en-GB-OliverNeural" })
   })
 })

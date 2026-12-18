@@ -14,13 +14,21 @@ import { formatTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useShallow } from "zustand/react/shallow"
 
-import { selectActiveDocuments, selectBusy, selectCanAsk, useAppStore, type ChatMessage } from "@/store/app-store"
+import {
+  selectActiveDocuments,
+  selectBusy,
+  selectCanAsk,
+  useAppStore,
+  type ChatMessage,
+  type LoadedDocument,
+} from "@/store/app-store"
 
 // The markdown renderer is large; load it after the first paint and show
 // plain text until it arrives.
 const Response = lazy(() => import("@/components/ui/response").then((m) => ({ default: m.Response })))
 
-const SUGGESTIONS = [
+/** Used when the server couldn't suggest questions for this document. */
+const GENERIC_SUGGESTIONS = [
   "Summarize this in five bullet points",
   "What are the key numbers or dates?",
   "What should I read first?",
@@ -173,13 +181,16 @@ function EmptyState() {
               {active.map((d) => d.name).join(" · ")}
             </p>
           )}
+          {active.length === 1 && active[0].summary && (
+            <p className="mt-3 max-w-2xl text-pretty text-muted-foreground">{active[0].summary}</p>
+          )}
           <p className="mt-3 max-w-xl text-muted-foreground">
             {active.length === 1
               ? "Ask anything about it. Type below, or press the mic and just say it."
               : "Ask about any of them, or ask them to be compared. Type below, or press the mic."}
           </p>
           <div className="mt-8 grid gap-2 sm:grid-cols-2">
-            {SUGGESTIONS.map((question) => (
+            {suggestionsFor(active).map((question) => (
               <button
                 key={question}
                 type="button"
@@ -203,12 +214,12 @@ function EmptyState() {
           Talk to your documents.
         </h1>
         <p className="mt-4 max-w-xl text-lg text-muted-foreground">
-          Add a PDF or paste some text, then ask questions out loud or by typing. Answers come from that
+          Add a PDF, paste some text or a link, then ask questions out loud or by typing. Answers come from that
           document, and can be read back to you.
         </p>
         <ol className="mt-10 grid gap-3 sm:grid-cols-3">
           <Step n={1} icon={<FileSearch className="size-4" />} title="Add a source">
-            A text-based PDF, or anything you paste.
+            A PDF, a link to a web page, or anything you paste.
           </Step>
           <Step n={2} icon={<Mic className="size-4" />} title="Ask your question">
             Speak it, or type it.
@@ -296,4 +307,19 @@ function Composer({ voiceSlot, banner }: { voiceSlot?: ReactNode; banner?: React
       </p>
     </div>
   )
+}
+
+/**
+ * Starter questions for the documents in use: the ones the server wrote for
+ * each document, taken in turn so every document gets a say, or generic ones.
+ */
+function suggestionsFor(docs: LoadedDocument[], limit = 4): string[] {
+  const lists = docs.map((d) => d.suggestions ?? [])
+  const picked: string[] = []
+  for (let round = 0; picked.length < limit && lists.some((l) => round < l.length); round++) {
+    for (const list of lists) {
+      if (round < list.length && picked.length < limit && !picked.includes(list[round])) picked.push(list[round])
+    }
+  }
+  return picked.length ? picked : GENERIC_SUGGESTIONS
 }

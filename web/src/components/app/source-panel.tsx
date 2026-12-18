@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type DragEvent } from "react"
-import { ChevronDown, FileText, FileUp, LoaderCircle, Plus, TextCursorInput, Trash2, X } from "lucide-react"
+import { useEffect, useId, useRef, useState, type DragEvent } from "react"
+import { ChevronDown, FileText, FileUp, Link2, LoaderCircle, Plus, TextCursorInput, Trash2, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -11,10 +11,13 @@ import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { describeDocument } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { useAppStore, type LoadedDocument } from "@/store/app-store"
+import { linkLabel, normalizeLink } from "@/lib/links"
+import { useAppStore, type LoadedDocument, type SourceKind } from "@/store/app-store"
 
 const MIN_TEXT = 50
 const MAX_PDF_MB = 20
+
+const SOURCE_ICONS = { pdf: FileText, text: TextCursorInput, url: Link2 } satisfies Record<SourceKind, unknown>
 
 /** Left column: the documents the assistant knows about, and how it answers. */
 export function SourcePanel({ onDone }: { onDone?: () => void }) {
@@ -22,6 +25,10 @@ export function SourcePanel({ onDone }: { onDone?: () => void }) {
   const documents = useAppStore((s) => s.documents)
   const indexing = useAppStore((s) => s.indexing)
   const [adding, setAdding] = useState(false)
+  // Kept here, not in the form: the form unmounts while a document indexes, and
+  // a link that fails should still be there, in its tab, to fix and retry.
+  const [tab, setTab] = useState("pdf")
+  const [link, setLink] = useState("")
 
   const empty = !checking && documents.length === 0 && !indexing
   const showForm = (empty || adding) && !indexing
@@ -64,6 +71,10 @@ export function SourcePanel({ onDone }: { onDone?: () => void }) {
 
           {showForm && (
             <AddSource
+              tab={tab}
+              onTabChange={setTab}
+              link={link}
+              onLinkChange={setLink}
               onIndexed={() => {
                 setAdding(false)
                 onDone?.()
@@ -102,7 +113,7 @@ function DocumentRow({ doc }: { doc: LoadedDocument }) {
   const toggleDocument = useAppStore((s) => s.toggleDocument)
   const removeDocument = useAppStore((s) => s.removeDocument)
   const switchId = useId()
-  const Icon = doc.kind === "pdf" ? FileText : TextCursorInput
+  const Icon = SOURCE_ICONS[doc.kind]
 
   return (
     <li className="group flex items-center gap-3 px-3 py-3">
@@ -124,6 +135,22 @@ function DocumentRow({ doc }: { doc: LoadedDocument }) {
         <span className="block truncate text-xs text-muted-foreground">
           {included ? describeDocument(doc) || "Indexed" : "Not used in answers"}
         </span>
+        {doc.summary && included && (
+          <span className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground" title={doc.summary}>
+            {doc.summary}
+          </span>
+        )}
+        {doc.url && (
+          <a
+            href={doc.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="mt-0.5 block truncate text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            title={doc.url}
+          >
+            {linkLabel(doc.url)}
+          </a>
+        )}
       </label>
       <Switch
         id={switchId}
@@ -149,13 +176,19 @@ function DocumentRow({ doc }: { doc: LoadedDocument }) {
   )
 }
 
+const INDEXING_STEPS: Record<SourceKind, string> = {
+  pdf: "Reading pages and indexing passages…",
+  text: "Indexing passages…",
+  url: "Fetching the page and indexing passages…",
+}
+
 function IndexingCard({
   name,
   kind,
   restoring,
 }: {
   name: string
-  kind: "pdf" | "text"
+  kind: SourceKind
   restoring?: boolean
 }) {
   return (
@@ -167,11 +200,7 @@ function IndexingCard({
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{name}</p>
           <p className="text-xs text-muted-foreground">
-            {restoring
-              ? "Restoring your document…"
-              : kind === "pdf"
-                ? "Reading pages and indexing passages…"
-                : "Indexing passages…"}
+            {restoring ? "Restoring your document…" : INDEXING_STEPS[kind]}
           </p>
         </div>
       </div>
@@ -186,9 +215,17 @@ function SourceSkeleton() {
   return <div className="h-[5.5rem] animate-pulse rounded-xl bg-muted" aria-label="Checking for your documents" />
 }
 
-function AddSource({ onIndexed }: { onIndexed: () => void }) {
+interface AddSourceProps {
+  tab: string
+  onTabChange: (tab: string) => void
+  link: string
+  onLinkChange: (link: string) => void
+  onIndexed: () => void
+}
+
+function AddSource({ tab, onTabChange, link, onLinkChange, onIndexed }: AddSourceProps) {
   return (
-    <Tabs defaultValue="pdf" className="gap-3">
+    <Tabs value={tab} onValueChange={onTabChange} className="gap-3">
       <TabsList className="w-full">
         <TabsTrigger value="pdf">
           <FileUp aria-hidden />
@@ -198,12 +235,19 @@ function AddSource({ onIndexed }: { onIndexed: () => void }) {
           <TextCursorInput aria-hidden />
           Paste text
         </TabsTrigger>
+        <TabsTrigger value="url">
+          <Link2 aria-hidden />
+          Link
+        </TabsTrigger>
       </TabsList>
       <TabsContent value="pdf">
         <PdfDropzone onIndexed={onIndexed} />
       </TabsContent>
       <TabsContent value="text">
         <TextForm onIndexed={onIndexed} />
+      </TabsContent>
+      <TabsContent value="url">
+        <LinkForm value={link} onChange={onLinkChange} onIndexed={onIndexed} />
       </TabsContent>
     </Tabs>
   )
@@ -333,6 +377,69 @@ function TextForm({ onIndexed }: { onIndexed: () => void }) {
   )
 }
 
+function LinkForm({
+  value,
+  onChange,
+  onIndexed,
+}: {
+  value: string
+  onChange: (value: string) => void
+  onIndexed: () => void
+}) {
+  const indexUrl = useAppStore((s) => s.indexUrl)
+  const [problem, setProblem] = useState<string | null>(null)
+  const ids = { url: useId(), hint: useId() }
+
+  return (
+    <form
+      className="space-y-3"
+      noValidate
+      onSubmit={async (e) => {
+        e.preventDefault()
+        const url = normalizeLink(value)
+        if (!url) {
+          setProblem("Enter a web address, like https://example.com/article.")
+          return
+        }
+        setProblem(null)
+        if (await indexUrl(url)) {
+          onChange("")
+          onIndexed()
+        }
+      }}
+    >
+      <div className="space-y-1.5">
+        <Label htmlFor={ids.url}>Web page or PDF link</Label>
+        <Input
+          id={ids.url}
+          type="url"
+          inputMode="url"
+          autoComplete="url"
+          value={value}
+          onChange={(e) => {
+            onChange(e.target.value)
+            setProblem(null)
+          }}
+          placeholder="https://example.com/article"
+          aria-describedby={ids.hint}
+          aria-invalid={problem ? true : undefined}
+        />
+        <p id={ids.hint} className="text-xs text-muted-foreground">
+          The page's text is read once and indexed. Public sites only.
+        </p>
+      </div>
+      {problem && (
+        <p className="text-xs text-destructive" role="alert">
+          {problem}
+        </p>
+      )}
+      <Button type="submit" className="w-full" disabled={!value.trim()}>
+        Fetch and index
+      </Button>
+    </form>
+  )
+}
+
 function Preferences() {
   const speakAnswers = useAppStore((s) => s.speakAnswers)
   const setSpeakAnswers = useAppStore((s) => s.setSpeakAnswers)
@@ -353,6 +460,7 @@ function Preferences() {
         </div>
         <Switch id={id} checked={speakAnswers} onCheckedChange={setSpeakAnswers} />
       </div>
+      <VoicePicker />
       <div className="flex items-start justify-between gap-4">
         <div className="space-y-0.5">
           <Label htmlFor={handsFreeId}>Hands-free</Label>
@@ -365,6 +473,52 @@ function Preferences() {
       </div>
       <SpeechModelPicker />
     </section>
+  )
+}
+
+function VoicePicker() {
+  const voices = useAppStore((s) => s.voices)
+  const voice = useAppStore((s) => s.voice)
+  const defaultVoice = useAppStore((s) => s.defaultVoice)
+  const speakAnswers = useAppStore((s) => s.speakAnswers)
+  const loadVoices = useAppStore((s) => s.loadVoices)
+  const setVoice = useAppStore((s) => s.setVoice)
+  const ids = { select: useId(), hint: useId() }
+
+  useEffect(() => {
+    void loadVoices()
+  }, [loadVoices])
+
+  // Without the list there's nothing to choose; answers use the server's default.
+  if (!voices.length) return null
+
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={ids.select}>Voice</Label>
+      <div className="relative">
+        <select
+          id={ids.select}
+          value={voice ?? defaultVoice ?? voices[0].id}
+          onChange={(e) => setVoice(e.target.value)}
+          disabled={!speakAnswers}
+          aria-describedby={ids.hint}
+          className={SELECT_CLASS}
+        >
+          {voices.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+      </div>
+      <p id={ids.hint} className="text-xs text-muted-foreground">
+        {speakAnswers ? "Used for the next answer read aloud." : "Turn on Speak answers to use a voice."}
+      </p>
+    </div>
   )
 }
 
@@ -387,7 +541,7 @@ function SpeechModelPicker() {
           value={chosen}
           onChange={(e) => setSttModel(e.target.value)}
           aria-describedby={ids.hint}
-          className="h-9 w-full appearance-none rounded-md border border-input bg-transparent py-1 pr-8 pl-3 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+          className={SELECT_CLASS}
         >
           {models.map((m) => (
             <option key={m.id} value={m.id}>
@@ -406,3 +560,7 @@ function SpeechModelPicker() {
     </div>
   )
 }
+
+/** Both pickers share one look. */
+const SELECT_CLASS =
+  "h-9 w-full appearance-none rounded-md border border-input bg-transparent py-1 pr-8 pl-3 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30"
