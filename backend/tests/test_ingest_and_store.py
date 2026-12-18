@@ -26,14 +26,12 @@ def test_split_text_respects_chunk_size():
     assert all(len(c) <= 800 for c in chunks)
 
 
-def test_ingest_text_loads_store():
-    from app.retrieval.store import store
-
-    result = ingest_text(DOC, title="Energy")
-    assert result["title"] == "Energy"
-    assert result["chunks"] >= 1
-    assert store.is_loaded
-    assert store.meta == {"title": "Energy"}
+def test_ingest_text_prepares_chunks_and_vectors():
+    doc = ingest_text(DOC, title="Energy")
+    assert doc.meta["title"] == "Energy"
+    assert doc.meta["chunks"] == len(doc.chunks) >= 1
+    assert doc.meta["characters"] == len(clean_text(DOC))
+    assert doc.vectors.shape == (len(doc.chunks), 384)
 
 
 def test_ingest_rejects_blank_text():

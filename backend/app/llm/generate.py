@@ -46,10 +46,10 @@ def _build_messages(question: str, hits: list[Hit], history: list[Turn]) -> list
     return messages
 
 
-async def generate_answer(question: str, session_id: str) -> str:
-    """Full RAG step for one question within one browser session."""
+async def generate_answer(question: str, session_id: str, owner: str) -> str:
+    """Full RAG step for one question, over ``owner``'s document, within one conversation."""
     history = conversations.get(session_id)
-    hits = await retrieve(question, history)
+    hits = await retrieve(question, history, owner)
 
     answer = await complete(
         model=settings.llm_model,
