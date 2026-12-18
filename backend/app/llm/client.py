@@ -9,6 +9,7 @@ and keeps the event loop free without thread hops.
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
 from functools import lru_cache
 from typing import Any
 
@@ -52,3 +53,31 @@ async def complete(
     if not text:
         raise LLMError("The model returned an empty response.")
     return text
+
+
+async def stream_text(
+    *,
+    model: str,
+    messages: list[dict[str, Any]],
+    max_tokens: int,
+    system: str | None = None,
+) -> AsyncIterator[str]:
+    """Send one Messages request and yield its text as the model writes it."""
+    kwargs: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "messages": messages}
+    if system:
+        kwargs["system"] = system
+
+    wrote_text = False
+    async with get_client().messages.stream(**kwargs) as stream:
+        async for text in stream.text_stream:
+            if text:
+                wrote_text = True
+                yield text
+        response = await stream.get_final_message()
+
+    if response.stop_reason == "refusal":
+        raise LLMError("The model declined to answer this request.")
+    if response.stop_reason == "max_tokens":
+        logger.warning("Response from %s hit max_tokens=%d and was truncated", model, max_tokens)
+    if not wrote_text:
+        raise LLMError("The model returned an empty response.")

@@ -4,10 +4,11 @@ Answer generation: retrieved passages + conversation history -> spoken answer.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 from app.config import settings
-from app.llm.client import complete
+from app.llm.client import stream_text
 from app.llm.memory import ConversationStore, Turn
 from app.retrieval.retrieve import retrieve
 from app.retrieval.store import Hit
@@ -28,6 +29,13 @@ conversations = ConversationStore(
     max_turns=settings.history_turns,
     max_sessions=settings.max_sessions,
 )
+
+
+@dataclass(frozen=True)
+class TextDelta:
+    """A piece of the answer, as the model writes it."""
+
+    text: str
 
 
 @dataclass(frozen=True)
@@ -69,23 +77,45 @@ def _build_messages(question: str, hits: list[Hit], history: list[Turn]) -> list
     return messages
 
 
+async def stream_answer(
+    question: str,
+    session_id: str,
+    owner: str,
+    doc_ids: list[str] | None = None,
+) -> AsyncIterator[TextDelta | Answer]:
+    """
+    Full RAG step for one question, over ``owner``'s documents, within one conversation.
+
+    Yields the answer as ``TextDelta``s while the model writes it, then one
+    ``Answer`` with the whole text and the passages it came from.
+    """
+    history = conversations.get(session_id)
+    hits = await retrieve(question, history, owner, doc_ids)
+
+    parts: list[str] = []
+    async for text in stream_text(
+        model=settings.llm_model,
+        system=_SYSTEM_PROMPT,
+        messages=_build_messages(question, hits, history),
+        max_tokens=1024,
+    ):
+        parts.append(text)
+        yield TextDelta(text)
+
+    answer = "".join(parts).strip()
+    # History keeps the bare question, not the passages, so later prompts stay small.
+    conversations.add(session_id, question, answer)
+    yield Answer(text=answer, sources=hits)
+
+
 async def generate_answer(
     question: str,
     session_id: str,
     owner: str,
     doc_ids: list[str] | None = None,
 ) -> Answer:
-    """Full RAG step for one question, over ``owner``'s documents, within one conversation."""
-    history = conversations.get(session_id)
-    hits = await retrieve(question, history, owner, doc_ids)
-
-    answer = await complete(
-        model=settings.llm_model,
-        system=_SYSTEM_PROMPT,
-        messages=_build_messages(question, hits, history),
-        max_tokens=1024,
-    )
-
-    # History keeps the bare question, not the passages, so later prompts stay small.
-    conversations.add(session_id, question, answer)
-    return Answer(text=answer, sources=hits)
+    """The same as ``stream_answer``, for callers that want the whole answer at once."""
+    async for event in stream_answer(question, session_id, owner, doc_ids):
+        if isinstance(event, Answer):
+            return event
+    raise AssertionError("stream_answer ended without an Answer")

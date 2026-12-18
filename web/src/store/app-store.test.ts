@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { ApiError, api } from "@/lib/api"
+import { ApiError, api, type StreamEvent } from "@/lib/api"
 import { audioPlayer } from "@/lib/audio-player"
 import { micRecorder } from "@/lib/recorder"
 import { sourceCache } from "@/lib/source-cache"
@@ -14,7 +14,13 @@ vi.mock("@/lib/source-cache", () => ({
   sourceCache: { save: vi.fn(() => Promise.resolve()), list: vi.fn(() => Promise.resolve([])), remove: vi.fn() },
 }))
 vi.mock("@/lib/audio-player", () => ({
-  audioPlayer: { play: vi.fn(() => Promise.resolve()), stop: vi.fn(), volume: () => 0 },
+  audioPlayer: {
+    play: vi.fn(() => Promise.resolve()),
+    enqueue: vi.fn(),
+    whenIdle: vi.fn(() => Promise.resolve()),
+    stop: vi.fn(),
+    volume: () => 0,
+  },
 }))
 
 const initial = useAppStore.getState()
@@ -24,6 +30,8 @@ const garden = { id: "bbbbbbbbbbbb", name: "Garden", kind: "text" } as const
 beforeEach(() => {
   vi.restoreAllMocks()
   vi.mocked(audioPlayer.play).mockClear()
+  vi.mocked(audioPlayer.enqueue).mockClear()
+  vi.mocked(audioPlayer.stop).mockClear()
   vi.mocked(sourceCache.save).mockClear()
   vi.mocked(sourceCache.remove).mockClear()
   vi.mocked(sourceCache.list).mockResolvedValue([])
@@ -195,20 +203,65 @@ describe("documents", () => {
   })
 })
 
+/** Answer `chatStream` with these events, one after another. */
+function streamReplies(...events: StreamEvent[]) {
+  return vi.spyOn(api, "chatStream").mockImplementation(async (_message, _speak, onEvent) => {
+    for (const event of events) onEvent(event)
+  })
+}
+
+/** A stream you feed by hand, to look at the store between events. */
+function manualStream() {
+  let onEvent!: (event: StreamEvent) => void
+  let finish!: () => void
+  let fail!: (error: Error) => void
+  let signal: AbortSignal | undefined
+  const spy = vi.spyOn(api, "chatStream").mockImplementation((_message, _speak, handler, abort) => {
+    onEvent = handler
+    signal = abort
+    return new Promise<void>((resolve, reject) => {
+      finish = resolve
+      fail = reject
+      abort?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))
+    })
+  })
+  return {
+    spy,
+    send: (event: StreamEvent) => onEvent(event),
+    finish: () => finish(),
+    fail: (error: Error) => fail(error),
+    aborted: () => signal?.aborted ?? false,
+  }
+}
+
+const answerText = () => useAppStore.getState().messages.find((m) => m.role === "assistant")?.text
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
 describe("asking", () => {
   beforeEach(() => useAppStore.setState({ documents: [notes], speakAnswers: false }))
 
-  it("adds the question and the answer, and returns to idle", async () => {
-    vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A" })
+  it("shows the answer as it streams in, then returns to idle", async () => {
+    const stream = manualStream()
 
     const pending = useAppStore.getState().ask("  Q  ")
     expect(useAppStore.getState().phase).toBe("thinking")
+    expect(stream.spy).toHaveBeenCalledWith("Q", false, expect.any(Function), expect.any(AbortSignal), undefined)
+
+    stream.send({ type: "delta", text: "The answer " })
+    expect(answerText()).toBe("The answer ")
+    stream.send({ type: "delta", text: "grows." })
+    expect(answerText()).toBe("The answer grows.")
+    expect(useAppStore.getState().phase).toBe("thinking")
+
+    stream.send({ type: "sources", sources: [] })
+    stream.send({ type: "done", answer: "The answer grows." })
+    stream.finish()
     await pending
 
     const { messages, phase } = useAppStore.getState()
     expect(messages.map((m) => [m.role, m.text])).toEqual([
       ["user", "Q"],
-      ["assistant", "A"],
+      ["assistant", "The answer grows."],
     ])
     expect(phase).toBe("idle")
   })
@@ -218,7 +271,11 @@ describe("asking", () => {
       { id: 1, text: "Passage one", score: 0.8 },
       { id: 2, text: "Passage two", score: 0.5, page: 3 },
     ]
-    vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A", sources })
+    streamReplies(
+      { type: "delta", text: "A" },
+      { type: "sources", sources },
+      { type: "done", answer: "A" },
+    )
 
     await useAppStore.getState().ask("Q")
 
@@ -229,27 +286,34 @@ describe("asking", () => {
 
   it("asks only the documents that are switched on", async () => {
     useAppStore.setState({ documents: [notes, garden], excluded: [notes.id] })
-    const chat = vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A" })
+    const chat = streamReplies({ type: "delta", text: "A" }, { type: "done", answer: "A" })
     await useAppStore.getState().ask("Q")
-    expect(chat).toHaveBeenCalledWith("Q", false, [garden.id])
+    expect(chat).toHaveBeenCalledWith("Q", false, expect.any(Function), expect.any(AbortSignal), [garden.id])
+  })
+
+  it("asks every document when none is switched off", async () => {
+    useAppStore.setState({ documents: [notes, garden] })
+    const chat = streamReplies({ type: "delta", text: "A" }, { type: "done", answer: "A" })
+    await useAppStore.getState().ask("Q")
+    expect(chat).toHaveBeenCalledWith("Q", false, expect.any(Function), expect.any(AbortSignal), undefined)
   })
 
   it("does nothing without a document switched on", async () => {
     useAppStore.setState({ excluded: [notes.id] })
-    const chat = vi.spyOn(api, "chat")
+    const chat = vi.spyOn(api, "chatStream")
     await useAppStore.getState().ask("Q")
     expect(chat).not.toHaveBeenCalled()
   })
 
   it("marks a failed question so it can be retried", async () => {
-    vi.spyOn(api, "chat").mockRejectedValueOnce(new ApiError("Upstream timeout", 502))
+    vi.spyOn(api, "chatStream").mockRejectedValueOnce(new ApiError("Upstream timeout", 502))
     await useAppStore.getState().ask("Q")
 
     const [failed] = useAppStore.getState().messages
     expect(failed.error).toBe("Upstream timeout")
     expect(useAppStore.getState().phase).toBe("idle")
 
-    vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A" })
+    streamReplies({ type: "delta", text: "A" }, { type: "done", answer: "A" })
     await useAppStore.getState().retry(failed.id)
     expect(useAppStore.getState().messages.map((m) => [m.text, m.error])).toEqual([
       ["Q", undefined],
@@ -257,14 +321,88 @@ describe("asking", () => {
     ])
   })
 
-  it("speaks the answer when speech is on", async () => {
-    useAppStore.setState({ speakAnswers: true })
-    vi.spyOn(api, "chat").mockResolvedValue({ question: "Q", answer: "A", audio_base64: btoa("mp3") })
+  it("drops a half-written answer when the stream fails", async () => {
+    const stream = manualStream()
+    const pending = useAppStore.getState().ask("Q")
+    stream.send({ type: "delta", text: "Half an" })
+    stream.fail(new ApiError("stream broke", 502))
+    await pending
 
+    const { messages, phase } = useAppStore.getState()
+    expect(messages.map((m) => [m.role, m.error])).toEqual([["user", "stream broke"]])
+    expect(phase).toBe("idle")
+  })
+
+  it("treats a stream that ends without finishing as a failure", async () => {
+    streamReplies({ type: "delta", text: "Half" })
     await useAppStore.getState().ask("Q")
+    expect(useAppStore.getState().messages).toHaveLength(1)
+    expect(useAppStore.getState().messages[0].error).toMatch(/cut off/)
+  })
 
-    expect(api.chat).toHaveBeenCalledWith("Q", true, undefined)
-    expect(audioPlayer.play).toHaveBeenCalledOnce()
+  it("starts speaking on the first clip and waits for the last one", async () => {
+    useAppStore.setState({ speakAnswers: true })
+    let spoken!: () => void
+    vi.mocked(audioPlayer.whenIdle).mockReturnValueOnce(new Promise((resolve) => (spoken = resolve)))
+    const stream = manualStream()
+
+    const pending = useAppStore.getState().ask("Q")
+    expect(stream.spy).toHaveBeenCalledWith("Q", true, expect.any(Function), expect.any(AbortSignal), undefined)
+
+    stream.send({ type: "delta", text: "One. " })
+    expect(useAppStore.getState().phase).toBe("thinking")
+    stream.send({ type: "audio", index: 0, text: "One.", audio_base64: btoa("mp3-1") })
+    expect(useAppStore.getState().phase).toBe("speaking")
+    stream.send({ type: "delta", text: "Two." })
+    stream.send({ type: "audio", index: 1, text: "Two.", audio_base64: btoa("mp3-2") })
+    stream.send({ type: "done", answer: "One. Two." })
+    stream.finish()
+
+    await flush()
+    expect(audioPlayer.enqueue).toHaveBeenCalledTimes(2)
+    const clips = vi.mocked(audioPlayer.enqueue).mock.calls.map(([blob]) => blob)
+    expect(await Promise.all(clips.map((blob) => blob.text()))).toEqual(["mp3-1", "mp3-2"])
+    expect(useAppStore.getState().phase).toBe("speaking") // the last clip is still playing
+
+    spoken()
+    await pending
+    expect(useAppStore.getState().phase).toBe("idle")
+  })
+
+  it("stopping the speech cuts the answer off and keeps what arrived", async () => {
+    useAppStore.setState({ speakAnswers: true })
+    const stream = manualStream()
+
+    const pending = useAppStore.getState().ask("Q")
+    stream.send({ type: "delta", text: "First sentence. " })
+    stream.send({ type: "audio", index: 0, text: "First sentence.", audio_base64: btoa("mp3") })
+
+    useAppStore.getState().stopSpeaking()
+    expect(stream.aborted()).toBe(true)
+    expect(audioPlayer.stop).toHaveBeenCalled()
+    expect(useAppStore.getState().phase).toBe("idle")
+
+    stream.send({ type: "delta", text: "Late text." }) // ignored once stopped
+    await pending
+
+    const { messages } = useAppStore.getState()
+    expect(messages.map((m) => [m.role, m.text, m.error])).toEqual([
+      ["user", "Q", undefined],
+      ["assistant", "First sentence. ", undefined],
+    ])
+    expect(audioPlayer.enqueue).toHaveBeenCalledOnce()
+  })
+
+  it("a new chat cuts off the answer in progress", async () => {
+    const stream = manualStream()
+    const pending = useAppStore.getState().ask("Q")
+    stream.send({ type: "delta", text: "Hello" })
+
+    useAppStore.getState().newConversation()
+    await pending
+
+    expect(stream.aborted()).toBe(true)
+    expect(useAppStore.getState().messages).toEqual([])
     expect(useAppStore.getState().phase).toBe("idle")
   })
 })
@@ -274,7 +412,7 @@ describe("voice", () => {
 
   it("goes listening, transcribing, thinking, idle", async () => {
     vi.spyOn(api, "transcribe").mockResolvedValue({ question: "What is it?" })
-    vi.spyOn(api, "chat").mockResolvedValue({ question: "What is it?", answer: "A thing." })
+    streamReplies({ type: "delta", text: "A thing." }, { type: "done", answer: "A thing." })
     const phases: string[] = []
     const unsubscribe = useAppStore.subscribe((s, prev) => {
       if (s.phase !== prev.phase) phases.push(s.phase)

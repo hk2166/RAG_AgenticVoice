@@ -16,6 +16,7 @@ from app.retrieval.library import library
 from app.retrieval.store import NoDocumentLoaded
 from app.stt.transcribe import SpeechServiceError
 from app.routes.ingest import router as ingest_router
+from app.routes.stream import router as stream_router
 from app.routes.voice import router as voice_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -102,6 +103,7 @@ if not (settings.gemini_api_key or settings.groq_api_key):
 # ── Routes ──────────────────────────────────────────────────
 
 app.include_router(voice_router, tags=["Voice"])
+app.include_router(stream_router, tags=["Voice"])
 app.include_router(ingest_router, tags=["Ingest"])
 
 

@@ -104,8 +104,10 @@ function ChatBubble({ message }: { message: ChatMessage }) {
 function PendingTurn() {
   const phase = useAppStore((s) => s.phase)
   const stopSpeaking = useAppStore((s) => s.stopSpeaking)
+  // Once the answer starts streaming in, it speaks for itself.
+  const answering = useAppStore((s) => s.messages.at(-1)?.role === "assistant")
 
-  if (phase === "transcribing" || phase === "thinking") {
+  if (phase === "transcribing" || (phase === "thinking" && !answering)) {
     return (
       <Message from="assistant" className="py-3">
         <div className="flex items-center gap-3 text-sm text-muted-foreground" role="status">
